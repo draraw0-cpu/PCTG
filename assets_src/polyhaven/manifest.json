@@ -1,0 +1,157 @@
+{
+  "plaster": {
+    "slug": "painted_plaster_wall",
+    "source": "https://polyhaven.com/a/painted_plaster_wall",
+    "license": "CC0",
+    "files": {
+      "diffuse": {
+        "file": "plaster_painted_plaster_wall_diffuse.jpg",
+        "size": 686726,
+        "md5": "15ba8c1f63a5ab412b1eabe31728540a",
+        "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/painted_plaster_wall/painted_plaster_wall_diff_1k.jpg"
+      },
+      "nor_gl": {
+        "file": "plaster_painted_plaster_wall_nor_gl.jpg",
+        "size": 900461,
+        "md5": "43fff290583dbdfc9bfa088a2750e840",
+        "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/painted_plaster_wall/painted_plaster_wall_nor_gl_1k.jpg"
+      },
+      "arm": {
+        "file": "plaster_painted_plaster_wall_arm.jpg",
+        "size": 511105,
+        "md5": "a4c1ff7470669daec9e274d915471246",
+        "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/painted_plaster_wall/painted_plaster_wall_arm_1k.jpg"
+      },
+      "rough": {
+        "file": "plaster_painted_plaster_wall_rough.jpg",
+        "size": 354762,
+        "md5": "e076a6360329a2bc18c7397dc50c074a",
+        "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/painted_plaster_wall/painted_plaster_wall_rough_1k.jpg"
+      }
+    }
+  },
+  "roof": {
+    "slug": "roof_slates_03",
+    "source": "https://polyhaven.com/a/roof_slates_03",
+    "license": "CC0",
+    "files": {
+      "diffuse": {
+        "file": "roof_roof_slates_03_diffuse.jpg",
+        "size": 654296,
+        "md5": "b416c53d9720ff8b057631ccc6331bf3",
+        "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/roof_slates_03/roof_slates_03_diff_1k.jpg"
+      },
+      "nor_gl": {
+        "file": "roof_roof_slates_03_nor_gl.jpg",
+        "size": 788841,
+        "md5": "bc28f302d4f9345ba462e19436aed93a",
+        "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/roof_slates_03/roof_slates_03_nor_gl_1k.jpg"
+      },
+      "arm": {
+        "file": "roof_roof_slates_03_arm.jpg",
+        "size": 827970,
+        "md5": "3a24a4e9ac51277bcd7423f46c5bb689",
+        "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/roof_slates_03/roof_slates_03_arm_1k.jpg"
+      },
+      "rough": {
+        "file": "roof_roof_slates_03_rough.jpg",
+        "size": 12644,
+        "md5": "a9d3cec6ba6480e9aa18817d391a53d4",
+        "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/roof_slates_03/roof_slates_03_rough_1k.jpg"
+      }
+    }
+  },
+  "paving": {
+    "slug": "slate_floor_03",
+    "source": "https://polyhaven.com/a/slate_floor_03",
+    "license": "CC0",
+    "files": {
+      "diffuse": {
+        "file": "paving_slate_floor_03_diffuse.jpg",
+        "size": 677347,
+        "md5": "c918b0472995e9d836adbeb5d768338c",
+        "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/slate_floor_03/slate_floor_03_diff_1k.jpg"
+      },
+      "nor_gl": {
+        "file": "paving_slate_floor_03_nor_gl.jpg",
+        "size": 817907,
+        "md5": "11a92170e95ec5c0e88f6d88bed23e63",
+        "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/slate_floor_03/slate_floor_03_nor_gl_1k.jpg"
+      },
+      "arm": {
+        "file": "paving_slate_floor_03_arm.jpg",
+        "size": 719841,
+        "md5": "8ad023f3b31e0c8c5931e2c56042f65c",
+        "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/slate_floor_03/slate_floor_03_arm_1k.jpg"
+      },
+      "rough": {
+        "file": "paving_slate_floor_03_rough.jpg",
+        "size": 448944,
+        "md5": "b980a8aa54fc68d4b5f81a2c518f90f5",
+        "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/slate_floor_03/slate_floor_03_rough_1k.jpg"
+      }
+    }
+  },
+  "wood": {
+    "slug": "dark_paneled_wood",
+    "source": "https://polyhaven.com/a/dark_paneled_wood",
+    "license": "CC0",
+    "files": {
+      "diffuse": {
+        "file": "wood_dark_paneled_wood_diffuse.jpg",
+        "size": 635595,
+        "md5": "a98bd0eafffbbb37439609b8f5bb0c65",
+        "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/dark_paneled_wood/dark_paneled_wood_diff_1k.jpg"
+      },
+      "nor_gl": {
+        "file": "wood_dark_paneled_wood_nor_gl.jpg",
+        "size": 953395,
+        "md5": "197a6d12bcb5bfb974409487f66cc54a",
+        "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/dark_paneled_wood/dark_paneled_wood_nor_gl_1k.jpg"
+      },
+      "arm": {
+        "file": "wood_dark_paneled_wood_arm.jpg",
+        "size": 823870,
+        "md5": "d3bf4df1ded37642fc22f7ad0aebd7b0",
+        "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/dark_paneled_wood/dark_paneled_wood_arm_1k.jpg"
+      },
+      "rough": {
+        "file": "wood_dark_paneled_wood_rough.jpg",
+        "size": 703536,
+        "md5": "45d35c54ae9862ebf07b36db1d915f28",
+        "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/dark_paneled_wood/dark_paneled_wood_rough_1k.jpg"
+      }
+    }
+  },
+  "stone": {
+    "slug": "mossy_stone_wall",
+    "source": "https://polyhaven.com/a/mossy_stone_wall",
+    "license": "CC0",
+    "files": {
+      "diffuse": {
+        "file": "stone_mossy_stone_wall_diffuse.jpg",
+        "size": 939649,
+        "md5": "ae70425d2aec4b8f454dc1762c1ec881",
+        "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/mossy_stone_wall/mossy_stone_wall_diff_1k.jpg"
+      },
+      "nor_gl": {
+        "file": "stone_mossy_stone_wall_nor_gl.jpg",
+        "size": 1282621,
+        "md5": "e7e6c0318498ddb0bc0ece957ee2d86d",
+        "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/mossy_stone_wall/mossy_stone_wall_nor_gl_1k.jpg"
+      },
+      "arm": {
+        "file": "stone_mossy_stone_wall_arm.jpg",
+        "size": 716865,
+        "md5": "4a343a3de5134ef04f38dab2495d4e20",
+        "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/mossy_stone_wall/mossy_stone_wall_arm_1k.jpg"
+      },
+      "rough": {
+        "file": "stone_mossy_stone_wall_rough.jpg",
+        "size": 476684,
+        "md5": "eb4161cf6559120bbcd02a24c799c02c",
+        "url": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/mossy_stone_wall/mossy_stone_wall_rough_1k.jpg"
+      }
+    }
+  }
+}

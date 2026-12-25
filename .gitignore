@@ -1,0 +1,46 @@
+# Godot cache & local exports
+godot_project/.godot/
+godot_project/android/
+override.cfg
+builds/
+dist/
+*.pck
+*.apk
+*.aab
+*.exe
+*.x86_64
+
+# Keystores, signing & secrets (NEVER commit!)
+*.keystore
+*.jks
+*.p12
+*.pfx
+*.pk8
+*.key
+*.ppk
+*.idsig
+*.crt
+*.der
+*.pem
+*.properties
+google-services.json
+service-account*.json
+*credentials*.json
+.env
+.env.*
+
+# Blender backups & local reference video
+*.blend1
+*.blend2
+aim.mp4
+
+# Local agent / indexing caches & Python
+.gitnexus/
+graphify-out/
+.venv/
+__pycache__/
+*.pyc
+*.log
+.DS_Store
+Thumbs.db
+*.tmp

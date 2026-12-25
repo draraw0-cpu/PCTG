@@ -1,0 +1,40 @@
+# PCTG — Bản đồ 3D Cổ trấn Huy Châu (Vụ Nữ Châu) v2.0 cho Mobile (Blender 5.3.1 + Godot 4.8)
+
+## Lộ trình & Tiến độ v1.0
+- [x] Khảo sát môi trường & trích xuất palette màu gốc từ `aim.mp4`
+- [x] v1.0 Textures, Blender 5.3.1, Godot 4.8 shaders & runtime baseline
+
+## Nâng cấp v2.0 (Complete Mobile-Ready Edition)
+- [x] M1 Textures (`scripts/prep_textures.py`, `godot_project/assets/textures/`):
+  - Xác thực MD5 `20/20` texture Poly Haven 1K (`assets_src/polyhaven/manifest.json`)
+  - Nâng cấp `plaster_aged_albedo`, `huizhou_medallion`, `brick_lattice`, `roof_tile_*`, `carp_lantern`, `willow_frond`, `leaf_cluster`, `flower_cluster_red`, `lotus_leaf`, `window_glow_fret`, `poem_pendant`
+  - Bổ sung `huizhou_frieze.png`, `chalkboard_menu.png`, `ivy_vine.png`, `lotus_bloom.png`
+- [x] M2 Blender 3D Scene & GLB Export (`scripts/build_huizhou_town.py` → `town_map.blend`, `huizhou_town.glb`, `town_meta.json`):
+  - Bổ sung đường chân trời thị trấn hậu cảnh, hoàn thiện mái `歇山顶` + `戗脊` + `脊兽` quán trà `茶决决`, cửa vòm & bậc đá xuống nước, sân hồng (ngói ống tiền cảnh, cây hồng vươn từ trái, dây leo tường cổ, chum men tối bóng, bảng phấn thực đơn), ao sen (hoa sen thẻ 3D, liễu rủ dày, thuyền `乌篷船`)
+  - Tinh chỉnh preset 5 qua khỏi cầu vòm, giới hạn `lights_warm <= 7` trong ngân sách GLES3
+- [x] M3 Godot Shaders, Input & Config (`godot_project/shaders/*.gdshader`, `touch_joystick.gd`, `project.godot`):
+  - Tinh chỉnh `canal_water.gdshader` (fresnel, phản chiếu rõ nét, đốm tím dịu dưới kênh & ánh hồng bờ ao), `sunset_night_sky.gdshader` (mây hoàng hôn rực cam), `huizhou_wall` / `huizhou_pbr_ao` (`cull_back`), kiểm toán an toàn `pow(max(..., 1e-4), ...)` & zero `lerpf()`
+  - Giữ `emulate_mouse_from_touch=false` & xử lý nhả cảm ứng trong `_input()`
+- [x] M4 Godot Runtime, Mobile Tiers, VRAM Imports & HUD (`godot_project/scripts/main.gd`, `.import`, `todo.txt`):
+  - Gỡ che khuất phản chiếu phẳng: đặt `Town_Soil` lên `layers = 2`, `SHADOW_CASTING_SETTING_OFF`; giữ `Env_DistantTown` / `Env_DistantHills` trên layer `1` tắt đổ bóng
+  - Đồng bộ kích thước `refl_vp.size` theo tỉ lệ khung hình (`~0.38x`, kẹp `[180, 448]`), giữ `_sync_reflection_camera()` hoạt động trong `--verify-shots=` & kích hoạt `UPDATE_ONCE` khi đổi preset / ánh sáng
+  - Patch vật liệu `Foliage_Ivy` (`foliage_sway.gdshader` với `ivy_vine.png`, `sway_amp = 0.0`, `has_sway = 0.0`), `Foliage_LotusBlooms` (`StandardMaterial3D` alpha scissor `0.42`, `lotus_bloom.png`), `Town_Frieze` (`huizhou_frieze.png`, `roughness = 0.88`), `Town_Chalkboard` (`chalkboard_menu.png`, `roughness = 0.85`), `Boat_Hull` PBR+AO
+  - Tách biệt rõ 2 mức đồ họa di động (`Đồ họa: Cao` vs `Đồ họa: Nhẹ` + `--quality=low`): tắt shadow mặt trời, `warm_lights`, glow, particles, planar reflection & MSAA ở mức `Nhẹ`
+  - Nâng cấp kiểm tra va chạm Tour-sang-1P dùng `PhysicsShapeQueryParameters3D` (`CapsuleShape3D` `0.35 × 1.65`) và loại trừ vùng kênh/ao (`|x| < 2.25` hoặc `z < -23.5`)
+  - Áp dụng nén VRAM (`compress/mode=2`, `mipmaps/generate=true`, `detect_3d/compress_to=1`) trên toàn bộ `88/88` tệp `.import` ảnh trong `assets/textures/` & `assets/models/` và chạy `godot --headless --import --quit` sạch lỗi
+  - Bổ sung verify đầy đủ 6 preset ở cả Hoàng hôn & Đêm + `09_hud_preview.png` + đo hiệu năng ổn định (`perf_stats.json` với `hud_root.visible = true` & warmup `>= 36` frames)
+  - Số đo kiểm chứng tại cửa sổ thực tế:
+    - `Đồ họa: Cao`: `32 FPS`, `121` draw calls, `165,318` tris, `66.79 MB` VRAM, phản chiếu phẳng sắc nét đúng chiều
+    - `Đồ họa: Nhẹ`: `68 FPS`, `88` draw calls, `86,164` tris, `48.86 MB` VRAM
+- [x] M5 Verification & Visual Audit:
+  - Chạy bộ kiểm chứng tổng thể & đối chiếu chất lượng hình ảnh cuối cùng với `aim.mp4` (`f_01..f_28`) — Teamwork Gate 1+2 PASS (`45.9 avg FPS` Cao / `81+ FPS` Nhẹ)
+
+## Đóng gói đa nền tảng & GitHub Actions CI
+- [x] Tạo icon ứng dụng tùy chỉnh (`icon.png`, `icon_android_fg.png`, `icon_android_bg.png`) & nén lossless
+- [x] Bổ sung giao diện & cơ chế thích ứng theo hệ điều hành (`main.gd`, `project.godot`):
+  - Android: Safe Area insets, giữ sáng màn hình, nút Back thông minh, Joystick/Chạy/Nhảy lớn hơn, pinch-to-zoom 2 ngón, xoay cảm biến `SCREEN_SENSOR`
+  - Windows & Linux: Ẩn cảm ứng mặc định (có nút `Cảm ứng`), khóa chuột FPS (`Click`/`Esc`), crosshair mảnh `1P`, `F11`/`Alt+Enter`, đầy đủ phím tắt (`WASD`/`Shift`/`Space`/`1-6`/`Tab`/`N`/`G`/`M`/`H`)
+- [x] Cấu hình `godot_project/export_presets.cfg`, `.github/workflows/build.yml` (SHA512 verified Godot 4.8-stable, env-passed secrets, least-privilege `permissions`, release job tách riêng), `.gitignore`, `README.md`
+- [x] Giao diện HUD Sakura (mặc định, sáng nhẹ) + chuyển đổi `UI: Sakura` ↔ `UI: Tối` (phím `T`, lưu `user://pctg_settings.cfg`) + đồng bộ `TouchJoystick` & thanh trượt
+- [x] Kiểm chứng bộ test hồi quy (`verify_pctg.py --run-probe` 5/5 PASS, `test_challenge_regressions.py` PASS), review độc lập (`reviewer` + `security-reviewer` đều PASS 0 blocking), áp dụng các tinh chỉnh nhỏ (sprint UI reset on focus out, WCAG AA Sakura contrast, ConfigFile type check, wheel/pinch cancel auto_tour, `Icon=cotranhuychau`, `apksigner verify` sau export)
+- [x] Khởi tạo git repo sạch (`git init -b main`) & commit cục bộ — sẵn sàng thêm remote GitHub và push (chờ URL repo từ người dùng)
