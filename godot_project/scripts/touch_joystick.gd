@@ -29,7 +29,7 @@ func apply_colors(fill: Color, line: Color, inner: Color, knob: Color, edge: Col
 
 func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_STOP
-	custom_minimum_size = Vector2(140, 140)
+	custom_minimum_size = Vector2(120, 120)
 	_max_radius = minf(size.x, size.y) * 0.36
 	if _max_radius < 32.0:
 		_max_radius = 48.0
@@ -118,10 +118,35 @@ func _reset() -> void:
 
 func _draw() -> void:
 	var center := size * 0.5
-	var outer_r := _max_radius + 14.0
-	draw_circle(center, outer_r, ring_fill)
-	draw_arc(center, outer_r, 0.0, TAU, 40, ring_line, 2.0, true)
-	draw_arc(center, _max_radius * 0.45, 0.0, TAU, 28, ring_inner, 1.0, true)
+	var active := (_touch_index != -1)
+	var outer_r := minf(_max_radius + 14.0, maxf(24.0, minf(size.x, size.y) * 0.5 - 2.0))
+	var knob_r := clampf(_max_radius * 0.42, 16.0, 26.0)
+
+	var fill_c := Color(ring_fill.r, ring_fill.g, ring_fill.b, clampf(ring_fill.a * (1.28 if active else 0.88), 0.0, 1.0))
+	var line_c := Color(ring_line.r, ring_line.g, ring_line.b, clampf(ring_line.a * (1.35 if active else 0.88), 0.0, 1.0))
+	var inner_c := Color(ring_inner.r, ring_inner.g, ring_inner.b, clampf(ring_inner.a * (1.35 if active else 0.85), 0.0, 1.0))
+	var k_fill := Color(knob_fill.r, knob_fill.g, knob_fill.b, clampf(knob_fill.a * (1.18 if active else 0.84), 0.0, 1.0))
+	var k_edge := Color(knob_edge.r, knob_edge.g, knob_edge.b, clampf(knob_edge.a * (1.15 if active else 0.82), 0.0, 1.0))
+
+	draw_circle(center, outer_r, fill_c)
+	draw_arc(center, outer_r, 0.0, TAU, 48, line_c, 2.0 if active else 1.5, true)
+	draw_arc(center, _max_radius * 0.46, 0.0, TAU, 32, inner_c, 1.0, true)
+
+	# 4 subtle cardinal direction triangles inside outer ring
+	var tick_r := outer_r - 9.0
+	var tick_h := 4.0
+	var tick_w := 3.6
+	var tick_c := Color(ring_line.r, ring_line.g, ring_line.b, clampf(line_c.a * (0.95 if active else 0.65), 0.0, 1.0))
+	for dir in [Vector2.UP, Vector2.DOWN, Vector2.LEFT, Vector2.RIGHT]:
+		var d: Vector2 = dir
+		var perp := Vector2(-d.y, d.x)
+		var tip := center + d * (tick_r + tick_h * 0.6)
+		var bl := center + d * (tick_r - tick_h * 0.5) - perp * tick_w
+		var br := center + d * (tick_r - tick_h * 0.5) + perp * tick_w
+		draw_colored_polygon(PackedVector2Array([tip, br, bl]), tick_c)
+
 	var knob_pos := center + _knob_offset
-	draw_circle(knob_pos, 22.0, knob_fill)
-	draw_arc(knob_pos, 22.0, 0.0, TAU, 28, knob_edge, 1.5, true)
+	if active:
+		draw_circle(knob_pos, knob_r + 4.5, Color(k_fill.r, k_fill.g, k_fill.b, k_fill.a * 0.22))
+	draw_circle(knob_pos, knob_r, k_fill)
+	draw_arc(knob_pos, knob_r, 0.0, TAU, 32, k_edge, 1.8 if active else 1.4, true)

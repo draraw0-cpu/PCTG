@@ -118,7 +118,7 @@ func _apply_defaults() -> void:
 			# Mobile TBDR thermal & battery optimization
 			refl_scale = 0.30
 			refl_cap = 360
-			refl_interval = 6
+			refl_interval = 5
 			shadow_size = 1024
 			render_scale = 0.85
 			msaa_default = Viewport.MSAA_DISABLED

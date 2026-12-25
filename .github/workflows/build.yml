@@ -21,7 +21,7 @@ env:
   RCEDIT_VERSION: "v2.0.0"
   RCEDIT_URL: "https://github.com/electron/rcedit/releases/download/v2.0.0/rcedit-x64.exe"
   RCEDIT_SHA256: "3e7801db1a5edbec91b49a24a094aad776cb4515488ea5a4ca2289c400eade2a"
-  APP_VERSION_WIN: "2.1.0.0"
+  APP_VERSION_WIN: "2.2.0.0"
   PROJECT_DIR: "godot_project"
 
 jobs:
@@ -530,6 +530,199 @@ jobs:
             exit 1
           fi
           "${APKSIGNER}" verify --print-certs dist/CoTranHuyChau-android.apk
+
+          # Verify APK metadata & AndroidManifest screenOrientation (must stay sensorLandscape=6, not fullUser=13)
+          AAPT2="$(find "${SDK_DIR}/build-tools" -maxdepth 2 -name aapt2 -type f | sort -V | tail -n 1)"
+          if [ -z "${AAPT2}" ]; then
+            echo "ERROR: aapt2 binary not found under ${SDK_DIR}/build-tools" >&2
+            exit 1
+          fi
+          python3 - "${AAPT2}" "dist/CoTranHuyChau-android.apk" <<'PY'
+          import re
+          import subprocess
+          import sys
+
+          aapt2_bin, apk_path = sys.argv[1], sys.argv[2]
+          EXPECTED_PKG = "com.drasahasraw.cotranhuychau"
+          EXPECTED_VERSION_CODE = "220"
+          EXPECTED_VERSION_NAME = "2.2.0"
+          EXPECTED_ORIENTATION = 6  # ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+          ORIENT_NAMES = {
+              0: "landscape",
+              1: "portrait",
+              2: "behind",
+              3: "user",
+              4: "sensor",
+              5: "nosensor",
+              6: "sensorLandscape",
+              7: "sensorPortrait",
+              8: "reverseLandscape",
+              9: "reversePortrait",
+              10: "fullSensor",
+              11: "userLandscape",
+              12: "userPortrait",
+              13: "fullUser",
+              14: "locked",
+          }
+
+          def run_aapt2(*args):
+              res = subprocess.run([aapt2_bin, *args], capture_output=True, text=True)
+              if res.returncode != 0:
+                  raise RuntimeError(f"aapt2 {' '.join(args)} failed ({res.returncode}): {res.stderr.strip()}")
+              return res.stdout
+
+          def clean_attr_name(raw_name):
+              name = raw_name.split(":")[-1] if ":" in raw_name else raw_name
+              return re.sub(r"\(0x[0-9a-fA-F]+\)$", "", name)
+
+          def parse_str_val(raw_val):
+              m = re.search(r'\(Raw:\s*"([^"]*)"\)', raw_val)
+              if m:
+                  return m.group(1)
+              return raw_val.strip().strip('"')
+
+          def parse_orient_val(raw_val):
+              val = raw_val.strip()
+              m = re.match(r"^(?:\(type 0x1[01]\))?(0x[0-9a-fA-F]+|-?\d+)$", val)
+              if m:
+                  return int(m.group(1), 0)
+              sval = parse_str_val(val)
+              for k, v in ORIENT_NAMES.items():
+                  if v == sval:
+                      return k
+              raise RuntimeError(f"Unrecognized screenOrientation value: {raw_val!r}")
+
+          def norm_name(name, pkg):
+              if not name:
+                  return ""
+              if name.startswith("."):
+                  return pkg + name
+              if "." not in name:
+                  return pkg + "." + name
+              return name
+
+          badging = run_aapt2("dump", "badging", apk_path)
+          pkg_line = next((ln for ln in badging.splitlines() if ln.startswith("package:")), "")
+          if not pkg_line:
+              raise RuntimeError("Missing 'package:' line in aapt2 dump badging output")
+          print(f"Badging: {pkg_line}")
+          for field, expected in (
+              ("name", EXPECTED_PKG),
+              ("versionCode", EXPECTED_VERSION_CODE),
+              ("versionName", EXPECTED_VERSION_NAME),
+          ):
+              m = re.search(rf"\b{field}='([^']*)'", pkg_line)
+              actual = m.group(1) if m else None
+              if actual != expected:
+                  raise RuntimeError(f"APK {field} mismatch: expected {expected!r}, got {actual!r}")
+
+          xmltree = run_aapt2("dump", "xmltree", "--file", "AndroidManifest.xml", apk_path)
+          roots = []
+          stack = []
+          for line in xmltree.splitlines():
+              stripped = line.lstrip(" ")
+              indent = len(line) - len(stripped)
+              if stripped.startswith("E: "):
+                  tag = stripped[3:].split(" ", 1)[0]
+                  node = {"tag": tag, "attrs": {}, "children": []}
+                  while stack and stack[-1][0] >= indent:
+                      stack.pop()
+                  if stack:
+                      stack[-1][1]["children"].append(node)
+                  else:
+                      roots.append(node)
+                  stack.append((indent, node))
+              elif stripped.startswith("A: ") and "=" in stripped:
+                  parent = next((n for ind, n in reversed(stack) if ind < indent), None)
+                  if parent is not None:
+                      key_part, val_part = stripped[3:].split("=", 1)
+                      parent["attrs"][clean_attr_name(key_part.strip())] = val_part.strip()
+
+          def walk_nodes(nodes):
+              for n in nodes:
+                  yield n
+                  yield from walk_nodes(n["children"])
+
+          def is_launcher(node):
+              for ch in node["children"]:
+                  if ch["tag"] != "intent-filter":
+                      continue
+                  has_main = any(
+                      g["tag"] == "action" and parse_str_val(g["attrs"].get("name", "")) == "android.intent.action.MAIN"
+                      for g in ch["children"]
+                  )
+                  has_cat = any(
+                      g["tag"] == "category" and parse_str_val(g["attrs"].get("name", "")) == "android.intent.category.LAUNCHER"
+                      for g in ch["children"]
+                  )
+                  if has_main and has_cat:
+                      return True
+              return False
+
+          all_nodes = list(walk_nodes(roots))
+          act_nodes = [n for n in all_nodes if n["tag"] in ("activity", "activity-alias")]
+          by_name = {}
+          for n in act_nodes:
+              nm = norm_name(parse_str_val(n["attrs"].get("name", "")), EXPECTED_PKG)
+              if nm:
+                  by_name[nm] = n
+
+          print("Manifest activities:")
+          targets = []
+          for n in act_nodes:
+              raw_nm = parse_str_val(n["attrs"].get("name", ""))
+              nm = norm_name(raw_nm, EXPECTED_PKG)
+              raw_tgt = parse_str_val(n["attrs"].get("targetActivity", ""))
+              tgt = norm_name(raw_tgt, EXPECTED_PKG) if raw_tgt else ""
+              raw_ori = n["attrs"].get("screenOrientation")
+              ori_val = parse_orient_val(raw_ori) if raw_ori is not None else None
+              ori_desc = f"{ori_val} ({ORIENT_NAMES.get(ori_val, 'unknown')})" if ori_val is not None else "unset"
+              print(f"  <{n['tag']}> name={nm or raw_nm} target={tgt or '-'} screenOrientation={ori_desc}")
+              if is_launcher(n):
+                  if n["tag"] == "activity-alias" and tgt in by_name:
+                      targets.append((tgt, by_name[tgt]))
+                  else:
+                      targets.append((nm or raw_nm, n))
+              elif nm.endswith("GodotApp"):
+                  targets.append((nm, n))
+
+          # Deduplicate preserving order
+          seen = set()
+          unique_targets = []
+          for nm, node in targets:
+              if id(node) not in seen:
+                  seen.add(id(node))
+                  unique_targets.append((nm, node))
+
+          if not unique_targets:
+              raise RuntimeError("No launcher or GodotApp activity found in AndroidManifest.xml")
+
+          for nm, node in unique_targets:
+              raw_ori = node["attrs"].get("screenOrientation")
+              if raw_ori is None:
+                  raise RuntimeError(f"Activity {nm} is missing android:screenOrientation (expected sensorLandscape=6)")
+              ori_val = parse_orient_val(raw_ori)
+              if ori_val != EXPECTED_ORIENTATION:
+                  raise RuntimeError(
+                      f"Activity {nm} screenOrientation={ori_val} ({ORIENT_NAMES.get(ori_val, 'unknown')}), "
+                      f"expected {EXPECTED_ORIENTATION} (sensorLandscape)!"
+                  )
+
+          for n in act_nodes:
+              raw_ori = n["attrs"].get("screenOrientation")
+              if raw_ori is not None:
+                  ori_val = parse_orient_val(raw_ori)
+                  nm = norm_name(parse_str_val(n["attrs"].get("name", "")), EXPECTED_PKG)
+                  if ori_val == 13 or ("godot" in nm.lower() and ori_val != EXPECTED_ORIENTATION):
+                      raise RuntimeError(
+                          f"Disallowed screenOrientation={ori_val} ({ORIENT_NAMES.get(ori_val, 'unknown')}) on {nm}"
+                      )
+
+          print(
+              f"AndroidManifest verified: package={EXPECTED_PKG} versionCode={EXPECTED_VERSION_CODE} "
+              f"versionName={EXPECTED_VERSION_NAME} screenOrientation={EXPECTED_ORIENTATION} (sensorLandscape)"
+          )
+          PY
 
       - name: Cleanup ephemeral keystores, editor settings & Wine temp
         if: always()

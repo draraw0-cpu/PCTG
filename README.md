@@ -1,12 +1,13 @@
-# Cổ trấn Huy Châu v2.1 — Bản đồ 3D (Blender 5.3.1 + Godot 4.8)
+# Cổ trấn Huy Châu v2.2 — Bản đồ 3D (Blender 5.3.1 + Godot 4.8)
 
 Bản đồ 3D tương tác cổ trấn phong cách Huy Châu (Vụ Nữ Châu / Giang Nam), hỗ trợ **Hoàng hôn rực lửa ↔ Đêm giờ xanh** chuyển mượt theo thời gian thực, gương nước phản chiếu Fresnel (`Planar Reflection`), **giao diện & bộ nhận diện riêng cho từng hệ điều hành** (**Windows**, **Linux**, **Android**) trên Godot 4.8 (`GL Compatibility / GLES3`).
 
-## Bộ nhận diện & Logo v2.1
+## Bộ nhận diện, Logo & Icon v2.2
 - **Biểu tượng thiết kế riêng (`godot_project/assets/icons/`):** `logo_emblem.png` (gắn trong HUD từng OS), `splash_logo.png` (màn hình khởi động), `icon.png`.
-- **Windows:** `app_windows.ico` đa kích thước **7 khung 32-bit** (`16, 24, 32, 48, 64, 128, 256 px`), nhúng trực tiếp cùng version metadata (`2.1.0.0`) vào `CoTranHuyChau.exe`.
-- **Linux:** bộ `hicolor` đầy đủ **5 cỡ** (`48, 64, 128, 256, 512 px`) dưới `assets_src/icons/linux/hicolor/`, đóng gói kèm `install.sh` / `uninstall.sh` / `run.sh`.
-- **Android:** `main_192.png` + adaptive icon 432×432 (`icon_android_fg.png`, `icon_android_bg.png`, và **`icon_android_monochrome.png`** cho Android 13+ themed icons).
+- **Bộ 17 icon UI vector riêng (`godot_project/assets/icons/ui/`):** PNG `96×96` RGBA sắc nét (nén lossless `compress/mode=0`), tự đổi sắc độ theo chủ đề `Sakura` / `Tối` (bao gồm cả nút xoay màn hình và biểu tượng ngày/đêm, điều khiển di chuyển, cài đặt).
+- **Windows:** `app_windows.ico` đa kích thước **7 khung 32-bit** (`16, 24, 32, 48, 64, 128, 256 px`), nhúng trực tiếp cùng version metadata (`2.2.0.0`) vào `CoTranHuyChau.exe`.
+- **Linux:** bộ `hicolor` đầy đủ **5 cỡ** (`48, 64, 128, 256, 512 px`) dưới `assets_src/icons/linux/hicolor/`, đóng gói kèm `install.sh` / `uninstall.sh` / `run.sh`. Loại bỏ `assets/icons/app_windows.ico` khỏi PCK (`exclude_filter`) để gọn gói cài đặt.
+- **Android:** `main_192.png` + adaptive icon 432×432 (`icon_android_fg.png`, `icon_android_bg.png`, và **`icon_android_monochrome.png`** cho Android 13+ themed icons), `versionCode=220` / `versionName="2.2.0"`. Loại bỏ `assets/icons/app_windows.ico` khỏi APK (`exclude_filter`) để tiết kiệm ~117 KB.
 
 ## Giao diện & tối ưu thực tế theo từng hệ điều hành
 
@@ -28,10 +29,13 @@ Bản đồ 3D tương tác cổ trấn phong cách Huy Châu (Vụ Nữ Châu /
   ```
   Gói vẫn kèm `CoTranHuyChau.desktop` và `icon.png` cho người dùng muốn tích hợp thủ công.
 
-### Android — Material You Touch-First Mobile UI
-- **Bố cục:** ưu tiên mở rộng vùng nhìn 3D (không có thanh full-width): pill thương hiệu/cảnh góc trái trên, nút tròn nổi góc phải trên (Ngày/Đêm, Ngăn cài đặt, Ẩn HUD), **`TouchJoystick`** góc trái dưới (`1P`/`3P`), cụm nút tròn công thái học góc phải dưới (Nhảy, Chạy nhanh, đổi chế độ), và **slide-up Bottom Sheet** (`Góc quay & Tối ưu Android`).
-- **Tiện ích mobile:** tự căn **Safe Area** (tai thỏ/cử chỉ), giữ sáng màn hình, **nút Back thông minh** (đóng Bottom Sheet → mở HUD → thoát `1P`/`3P` về `Tour` → thoát ứng dụng), **phản hồi rung (haptics `Input.vibrate_handheld(16)`, bật/tắt trong Bottom Sheet)**, vuốt 1 ngón xoay góc nhìn, **pinch 2 ngón phóng to/thu nhỏ**, xoay ngang/dọc (`SCREEN_SENSOR`).
-- **Tối ưu nhiệt & pin TBDR:** `refl_scale=0.30`, `refl_cap=360`, `refl_interval=6`, `shadow_size=1024`, `render_scale=0.85`, MSAA tắt, đom đóm `28`, cánh hoa `16`, cap `60 FPS`, VSync bật; texture cảnh nén ETC2/ASTC (`import_etc2_astc=true`, `compress/mode=2`, `mipmaps/generate=true`), riêng icon trong `assets/icons/` giữ lossless (`compress/mode=0`).
+### Android — Material You Touch-First Mobile UI (v2.2)
+- **Mặc định ngang (`sensorLandscape`):** `project.godot` đặt `window/handheld/orientation=4` (`SCREEN_SENSOR_LANDSCAPE`, mã Android `screenOrientation=6`) để tối ưu tầm nhìn cổ trấn 3D khi mở ứng dụng; **CI tự kiểm tra manifest** để chặn hồi quy về `fullUser` (`13`) hoặc khóa dọc.
+- **Nút Xoay màn hình trong ứng dụng:** cho phép chuyển đổi nhanh giữa ngang và dọc ngay trên HUD mà không cần đổi cài đặt hệ thống.
+- **Tỉ lệ DP vật lý thực (`412dp` short-side scaling):** kích thước chữ, nút bấm và khoảng cách tự quy đổi theo mật độ điểm ảnh thực (giữ vùng chạm tối thiểu `>= 44dp`, hiển thị chuẩn trên cả màn hình dọc `412dp` lẫn ngang `412dp`).
+- **Bố cục thích ứng ngang/dọc:** ưu tiên mở rộng vùng nhìn 3D (không có thanh full-width): pill thương hiệu/cảnh góc trái trên (`44dp`), cụm nút tròn **17 icon vector UI** góc phải trên (`44×44dp` ngang / `42×42dp` dọc: Ngày/Đêm, Xoay màn hình, Cài đặt, Ẩn HUD), **`TouchJoystick`** `132×132dp` góc trái dưới (`1P`/`3P`), cụm nút tròn công thái học góc phải dưới (Nhảy, Chạy nhanh, đổi chế độ), và thanh capsule căn giữa đáy ở chế độ `Tour` (`1P | 3P | Tour` + `Góc & Đèn`). Khi xoay **ngang**, bảng điều khiển mở dạng **modal 2 cột** gọn thấp (`<= 620dp × <= 324dp`); khi xoay **dọc**, bảng mở dạng **slide-up Bottom Sheet** 1 cột ôm khít nội dung.
+- **Tiện ích mobile:** tự căn **Safe Area** (tai thỏ/cử chỉ, kể cả lỗ đục camera cạnh trái khi cầm ngang), giữ sáng màn hình, **nút Back thông minh** (đóng modal/Bottom Sheet → mở HUD → thoát `1P`/`3P` về `Tour` → thoát ứng dụng), **phản hồi rung (haptics `Input.vibrate_handheld(16)`, bật/tắt trong bảng điều khiển)**, vuốt 1 ngón xoay góc nhìn, **pinch 2 ngón phóng to/thu nhỏ**.
+- **Tối ưu nhiệt & pin TBDR:** `refl_scale=0.30`, `refl_cap=360`, `refl_interval=5`, `shadow_size=1024`, `render_scale=0.85`, MSAA tắt, đom đóm `28`, cánh hoa `16`, cap `60 FPS`, VSync bật; texture cảnh nén ETC2/ASTC (`import_etc2_astc=true`, `compress/mode=2`, `mipmaps/generate=true`), riêng icon trong `assets/icons/` (kể cả 17 icon `assets/icons/ui/`) giữ lossless (`compress/mode=0`).
 
 ## Phím tắt (Desktop: Windows & Linux)
 | Phím | Chức năng |
@@ -59,12 +63,12 @@ Bản đồ 3D tương tác cổ trấn phong cách Huy Châu (Vụ Nữ Châu /
 - **`Đồ họa: Nhẹ`**: Phản chiếu giải tích siêu nhẹ, tắt shadow, `warm_lights`, glow, particles & MSAA (vẫn giữ đèn lồng nhân vật ở góc `3P`) — phù hợp máy yếu & tiết kiệm pin.
 
 ## Build tự động trên GitHub Actions (Windows, Linux, Android)
-Workflow [.github/workflows/build.yml](.github/workflows/build.yml) giữ nguyên toàn bộ chốt bảo mật (`permissions: contents: read` ở cấp workflow, `contents: write` chỉ ở job `release`, ghim toàn bộ 6 action bằng commit SHA 40 ký tự, `persist-credentials: false`, `umask 077`, kiểm tra SHA512 Godot `4.8-stable` + templates, từ chối secret thiếu 1–2/3 hoặc release debug trên tag `v*`, `apksigner verify --print-certs`, dọn keystore & Wine tạm với `if: always()`):
+Workflow [.github/workflows/build.yml](.github/workflows/build.yml) chạy trên các action Node.js 24 và giữ nguyên toàn bộ chốt bảo mật (`permissions: contents: read` ở cấp workflow, `contents: write` chỉ ở job `release`, ghim toàn bộ 8 bước action / 6 action khác nhau bằng commit SHA 40 ký tự, `persist-credentials: false`, `umask 077`, kiểm tra SHA512 Godot `4.8-stable` + templates, từ chối secret thiếu 1–2/3 hoặc release debug trên tag `v*`, `apksigner verify --print-certs`, dọn keystore & Wine tạm với `if: always()`):
 1. Chạy `--import` và `--check-only` cho **cả 7 script GDScript** (`os_profile.gd`, `theme_tokens.gd`, `touch_joystick.gd`, `hud_windows.gd`, `hud_linux.gd`, `hud_android.gd`, `main.gd`).
-2. **Windows:** cài Wine, tải `rcedit-x64.exe` `v2.0.0` và **xác thực SHA256** (`3e7801db1a5edbec91b49a24a094aad776cb4515488ea5a4ca2289c400eade2a`) trước mỗi lần chạy để nhúng `app_windows.ico` + metadata phiên bản `2.1.0.0` vào `CoTranHuyChau.exe` (yêu cầu `binary_format/embed_pck=false` trong `export_presets.cfg`; CI từ chối chạy `rcedit` nếu phát hiện PCK nhúng đuôi `GDPC` để tránh hỏng dữ liệu), kèm `CoTranHuyChau.pck`, `icon.png`, `README.md`.
-3. **Linux:** đóng gói `CoTranHuyChau.x86_64`, `hicolor/` (5 cỡ `48–512`), `run.sh`, `install.sh`, `uninstall.sh`, `CoTranHuyChau.desktop`, `icon.png`, `README.md`.
-4. **Android:** xuất `CoTranHuyChau-android.apk` (`arm64-v8a` + `armeabi-v7a`) và xác minh chữ ký bằng `apksigner verify --print-certs`.
-5. Upload Artifacts (30 ngày) và tự tạo **GitHub Release** khi push tag `v*` (ví dụ `git tag v2.1.0 && git push origin v2.1.0`) kèm đủ 3 secret `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_USER`, `ANDROID_KEYSTORE_PASSWORD`.
+2. **Windows:** cài Wine (`WINEDLLOVERRIDES=mscoree,mshtml=`), tải `rcedit-x64.exe` `v2.0.0` và **xác thực SHA256** (`3e7801db1a5edbec91b49a24a094aad776cb4515488ea5a4ca2289c400eade2a`) trước mỗi lần chạy để nhúng `app_windows.ico` + metadata phiên bản `2.2.0.0` vào `CoTranHuyChau.exe` (yêu cầu `binary_format/embed_pck=false` trong `export_presets.cfg`; CI từ chối chạy `rcedit` nếu phát hiện PCK nhúng đuôi `GDPC`), sau đó chạy bản vá & tự kiểm chứng PE `RT_GROUP_ICON` (trỏ `GODOT_ICON` về id `0` 7 khung đúng `dwBytesInRes`/`wPlanes=1`/`wBitCount=32`), kiểm tra header `MZ`/`GDPC`, kèm `CoTranHuyChau.pck`, `icon.png`, `README.md`.
+3. **Linux:** đóng gói `CoTranHuyChau.x86_64` (đã loại `assets/icons/app_windows.ico` qua `exclude_filter`), `hicolor/` (5 cỡ `48–512`), `run.sh`, `install.sh`, `uninstall.sh`, `CoTranHuyChau.desktop`, `icon.png`, `README.md`.
+4. **Android:** xuất `CoTranHuyChau-android.apk` (`arm64-v8a` + `armeabi-v7a`, `versionCode=220`, `versionName="2.2.0"`, đã loại `assets/icons/app_windows.ico` qua `exclude_filter`), xác minh chữ ký bằng `apksigner verify --print-certs`, và **kiểm tra `aapt2 dump badging` + `aapt2 dump xmltree AndroidManifest.xml`** bắt buộc `versionCode='220'`, `versionName='2.2.0'` và `screenOrientation=6` (`sensorLandscape`, từ chối `fullUser`/`13` hoặc khóa dọc).
+5. Upload Artifacts (30 ngày) và tự tạo **GitHub Release** khi push tag `v*` (ví dụ `git tag v2.2.0 && git push origin v2.2.0`) kèm đủ 3 secret `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_USER`, `ANDROID_KEYSTORE_PASSWORD`.
 
 ## Chạy & thử nghiệm giao diện từng OS từ mã nguồn
 ```bash
@@ -78,4 +82,4 @@ godot --path godot_project -- --ui-profile=windows --hud-theme=dark --open-panel
 
 ## Bản quyền tài nguyên
 - PBR textures (1K, xác thực MD5 trong `assets_src/polyhaven/manifest.json`): **Poly Haven (CC0)**.
-- Bộ logo/icon v2.1, biển hiệu chữ Hán (`Noto Sans CJK SC`), hoa lá/sen/liễu/dù/đèn cá chép, 3D scene (`town_map.blend`) và âm thanh môi trường (`ambient_huizhou.ogg`): tạo nội bộ bằng Python/PIL/numpy/Blender 5.3.1.
+- Bộ logo/icon v2.2 (bao gồm 17 icon UI vector `assets/icons/ui/`), biển hiệu chữ Hán (`Noto Sans CJK SC`), hoa lá/sen/liễu/dù/đèn cá chép, 3D scene (`town_map.blend`) và âm thanh môi trường (`ambient_huizhou.ogg`): tạo nội bộ bằng Python/PIL/numpy/Blender 5.3.1.

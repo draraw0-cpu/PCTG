@@ -56,3 +56,12 @@
 - [x] `godot_project/assets/icons/app_windows.ico`: Vá `wPlanes` từ `0` → `1` trên toàn bộ 7 khung (`16/24/32/48/64/128/256px`, `wBitCount=32`), bảo toàn nguyên vẹn byte-for-byte SHA-256 của cả 7 PNG payload
 - [x] Kiểm tra `godot --headless --path godot_project --check-only --script` đạt `7/7` file `.gd`
 - [x] Kiểm tra trực quan lại Android dọc `420×780`, ngang `960×440`, `Bottom Sheet` thanh cuộn hồng `5px`, Linux Dark Popover (`@visual-qa` PASS WITH NOTES), nâng cấp CI lên Node.js 24 & bổ sung bản vá PE32+ `RT_GROUP_ICON` sau `rcedit` cho `CoTranHuyChau.exe`
+
+## Nâng cấp v2.2 (Android Landscape Default, Physical-DP Scaling, Vector UI Icons & Manifest CI Guard)
+- [x] Bộ 17 icon UI vector riêng (`godot_project/assets/icons/ui/*.png`, `96×96` RGBA `#FFFFFF`, `rsvg-convert`, 0 `.svg` trong `godot_project/`)
+- [x] Mặc định ngang `window/handheld/orientation=4` (`SCREEN_SENSOR_LANDSCAPE`, Android `screenOrientation=6`), `config/version="2.2.0"` trong `project.godot`, `refl_interval=5` / `render_scale=0.85` trong `os_profile.gd` & tinh chỉnh `touch_joystick.gd`
+- [x] Nút Xoay màn hình trong ứng dụng (`hud_toggle_orientation()`), tỉ lệ DP vật lý thực (`412dp` short-side scaling), `17/17` icon vector trên `hud_android.gd`, modal 2 cột gọn thấp (`<= 620dp × <= 324dp`) khi xoay ngang & Bottom Sheet khi xoay dọc
+- [x] `godot_project/export_presets.cfg`: nâng Windows `file_version`/`product_version` → `"2.2.0.0"`, Android `version/code=220` & `version/name="2.2.0"`, đặt `exclude_filter="assets/icons/app_windows.ico"` trên Linux (`preset.1`) & Android (`preset.2`), giữ Windows `exclude_filter=""` & `embed_pck=false`
+- [x] `.github/workflows/build.yml`: nâng `APP_VERSION_WIN` → `"2.2.0.0"` cho `rcedit`, bổ sung kiểm tra `aapt2 dump badging` + `aapt2 dump xmltree AndroidManifest.xml` bắt buộc `versionCode='220'`, `versionName='2.2.0'` & `screenOrientation=6` (`sensorLandscape`, chặn `fullUser`/`13`), giữ nguyên toàn bộ chốt bảo mật Node.js 24 SHA-pinned, `WINEDLLOVERRIDES`, `RCEDIT_SHA256`, `GDPC`, PE `RT_GROUP_ICON` patcher, Godot SHA512 & `if: always()` cleanup
+- [x] Cập nhật `README.md` & `todo.txt` cho v2.2
+- [x] Kiểm thử QA (`@mobile-qa`): **PASS** — import 17 icon lossless, `--check-only` 7/7 scripts, chụp & kiểm tra 6 layout `412dp` (ngang + khoét camera trái + dọc), `verify_pctg.py --run-probe` 5/5, `test_challenge_regressions.py` PASS, kiểm tra PCK loại trừ `app_windows.ico` (`17.76 MiB`)

@@ -1,6 +1,6 @@
 extends Node3D
 
-## Huizhou Ancient Water Town (Wunvzhou-inspired) Multi-Platform 3D Map — v2.1
+## Huizhou Ancient Water Town (Wunvzhou-inspired) Multi-Platform 3D Map — v2.2
 ## Godot 4.8 GL Compatibility (GLES3)
 ## Features: Baked Vertex AO + Eave Glow Wall-Wash, Aspect-Matched Planar Water Reflection
 ##           (unoccluded & toggleable High/Low mobile tiers), 1P + 3P (SpringArm Raycast) +
@@ -86,6 +86,7 @@ var elapsed_time: float = 0.0
 var profile: OsProfile
 var active_hud: RefCounted
 var is_mobile_os: bool = false
+var is_landscape_pref: bool = true
 var force_mobile_ui: bool = false
 var ui_profile_override: String = ""
 var show_touch_controls: bool = false
@@ -126,6 +127,7 @@ var verify_shots: Array = []
 func _ready() -> void:
 	_parse_user_args()
 	_detect_platform()
+	_apply_mobile_dp_scale()
 	_load_settings()
 	_load_meta()
 	_setup_environment()
@@ -138,7 +140,7 @@ func _ready() -> void:
 	_setup_audio()
 	_apply_os_perf_settings()
 	_build_hud()
-	get_viewport().size_changed.connect(_apply_safe_area)
+	get_viewport().size_changed.connect(_on_viewport_size_changed)
 
 	apply_preset(0, true)
 	_update_mode_ui()
@@ -177,8 +179,10 @@ func _detect_platform() -> void:
 	haptics_enabled = profile.haptics_supported
 	if OS.has_feature("mobile") or OS.has_feature("android") or OS.has_feature("ios"):
 		DisplayServer.screen_set_keep_on(true)
+	if OS.has_feature("android"):
+		DisplayServer.screen_set_orientation(DisplayServer.SCREEN_SENSOR_LANDSCAPE)
 	if not is_mobile_os:
-		DisplayServer.window_set_title("Cổ trấn Huy Châu v2.1 — %s" % platform_label)
+		DisplayServer.window_set_title("Cổ trấn Huy Châu v2.2 — %s" % platform_label)
 		DisplayServer.window_set_min_size(Vector2i(640, 360))
 
 
@@ -340,16 +344,25 @@ func _update_reflection_vp_size() -> void:
 	var vs := vp.get_visible_rect().size
 	if vs.x < 16.0 or vs.y < 16.0:
 		return
+	var phys_sz := vs
+	if OS.has_feature("android") or OS.has_feature("ios"):
+		var ws := DisplayServer.window_get_size()
+		if ws.x >= 16 and ws.y >= 16:
+			phys_sz = Vector2(ws.x, ws.y)
+		else:
+			var win := get_window()
+			if win and win.content_scale_factor > 1.0:
+				phys_sz = vs * win.content_scale_factor
 	var rw: int
 	var rh: int
 	var rs := profile.refl_scale if profile else 0.38
 	var rc := profile.refl_cap if profile else 448
-	if vs.x >= vs.y:
-		rw = clampi(int(round(vs.x * rs)), 180, rc)
-		rh = clampi(int(round(float(rw) * (vs.y / vs.x))), 180, rc)
+	if phys_sz.x >= phys_sz.y:
+		rw = clampi(int(round(phys_sz.x * rs)), 180, rc)
+		rh = clampi(int(round(float(rw) * (phys_sz.y / phys_sz.x))), 180, rc)
 	else:
-		rh = clampi(int(round(vs.y * rs)), 180, rc)
-		rw = clampi(int(round(float(rh) * (vs.x / vs.y))), 180, rc)
+		rh = clampi(int(round(phys_sz.y * rs)), 180, rc)
+		rw = clampi(int(round(float(rh) * (phys_sz.x / phys_sz.y))), 180, rc)
 	var target_sz := Vector2i(rw, rh)
 	if refl_vp.size != target_sz:
 		refl_vp.size = target_sz
@@ -835,6 +848,7 @@ func _sync_hud() -> void:
 		"haptics": haptics_enabled,
 		"stats_visible": stats_visible,
 		"mouse_captured": mouse_captured,
+		"is_landscape": is_landscape_pref,
 	})
 	_apply_safe_area()
 
@@ -969,6 +983,16 @@ func hud_toggle_collapse() -> void:
 func hud_toggle_haptics() -> void:
 	haptics_enabled = not haptics_enabled
 	_save_settings()
+	_sync_hud()
+
+
+func hud_toggle_orientation() -> void:
+	is_landscape_pref = not is_landscape_pref
+	if OS.has_feature("android") or OS.has_feature("ios"):
+		DisplayServer.screen_set_orientation(
+			DisplayServer.SCREEN_SENSOR_LANDSCAPE if is_landscape_pref else DisplayServer.SCREEN_SENSOR_PORTRAIT
+		)
+	_apply_mobile_dp_scale()
 	_sync_hud()
 
 
@@ -1135,6 +1159,30 @@ func _update_mode_ui() -> void:
 
 func _update_sprint_btn() -> void:
 	_sync_hud()
+
+
+func _on_viewport_size_changed() -> void:
+	_apply_mobile_dp_scale()
+	_update_reflection_vp_size()
+	_apply_safe_area()
+
+
+func _apply_mobile_dp_scale() -> void:
+	if not (OS.has_feature("android") or OS.has_feature("ios")):
+		return
+	var ws := DisplayServer.window_get_size()
+	if ws.x <= 0 or ws.y <= 0:
+		return
+	var win := get_window()
+	if win == null:
+		return
+	var dp_factor := clampf(float(mini(ws.x, ws.y)) / 412.0, 1.0, 3.5)
+	if win.content_scale_mode != Window.CONTENT_SCALE_MODE_CANVAS_ITEMS:
+		win.content_scale_mode = Window.CONTENT_SCALE_MODE_CANVAS_ITEMS
+	if win.content_scale_size != Vector2i(0, 0):
+		win.content_scale_size = Vector2i(0, 0)
+	if absf(win.content_scale_factor - dp_factor) > 0.001:
+		win.content_scale_factor = dp_factor
 
 
 func _apply_safe_area() -> void:
