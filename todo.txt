@@ -38,3 +38,14 @@
 - [x] Giao diện HUD Sakura (mặc định, sáng nhẹ) + chuyển đổi `UI: Sakura` ↔ `UI: Tối` (phím `T`, lưu `user://pctg_settings.cfg`) + đồng bộ `TouchJoystick` & thanh trượt
 - [x] Kiểm chứng bộ test hồi quy (`verify_pctg.py --run-probe` 5/5 PASS, `test_challenge_regressions.py` PASS), review độc lập (`reviewer` + `security-reviewer` đều PASS 0 blocking), áp dụng các tinh chỉnh nhỏ (sprint UI reset on focus out, WCAG AA Sakura contrast, ConfigFile type check, wheel/pinch cancel auto_tour, `Icon=cotranhuychau`, `apksigner verify` sau export)
 - [x] Khởi tạo git repo sạch (`git init -b main`) & commit cục bộ — sẵn sàng thêm remote GitHub và push (chờ URL repo từ người dùng)
+
+## Nâng cấp v2.1 (OS-Native UI, Bespoke Icons & Cross-Platform Packaging)
+- [x] Tạo bộ logo & icon riêng cho từng nền tảng (`logo_emblem.png`, `splash_logo.png`, `icon.png`, `main_192.png`, `app_windows.ico` 7 khung 16–256px, `icon_android_fg/bg/monochrome.png` 432×432, Linux `hicolor` 5 cỡ 48–512px)
+- [x] Triển khai `os_profile.gd`, `theme_tokens.gd`, và 3 HUD riêng biệt: `hud_windows.gd` (Fluent Bottom Dock + right Inspector Flyout), `hud_linux.gd` (Adwaita HeaderBar + left rail + popover), `hud_android.gd` (Material You floating corners + thumb cluster + slide-up Bottom Sheet + haptics)
+- [x] Đóng gói & CI v2.1 (`.github/workflows/build.yml`, `scripts/linux_{run,install,uninstall}.sh`, `README.md`):
+  - Windows: Wine + `rcedit-x64.exe` v2.0.0 xác thực SHA256 mỗi lần chạy, nhúng `app_windows.ico` & version `2.1.0.0`, chặn an toàn nếu phát hiện PCK nhúng `GDPC`, kiểm tra header `MZ`/`GDPC`, kèm `icon.png` & `README.md`
+  - Linux: đóng gói `hicolor/` (48–512px), `run.sh`, `install.sh` (thoát ký tự `Exec=` đúng chuẩn `.desktop`, tự chạy `gtk-update-icon-cache` & `update-desktop-database`), `uninstall.sh` (chỉ `rm -f` đúng các file đã cài), kèm `CoTranHuyChau.desktop` & `icon.png`
+  - Android: giữ nguyên toàn bộ bảo mật CI (`contents: read`, commit-SHA pinning, `persist-credentials: false`, `umask 077`, từ chối partial secret / debug release tag `v*`, `apksigner verify --print-certs`, `if: always()` cleanup)
+  - Mở rộng bước `--check-only` cho cả 7 script GDScript
+- [x] Đã cập nhật `binary_format/embed_pck=false` trong `godot_project/export_presets.cfg` để Windows `rcedit` chạy an toàn trên `CoTranHuyChau.exe` tách rời `CoTranHuyChau.pck`
+- [ ] Chờ hoàn tất kiểm thử trực quan 3 HUD & xác nhận bộ test hồi quy v2.1

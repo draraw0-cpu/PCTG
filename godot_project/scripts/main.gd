@@ -1,6 +1,6 @@
 extends Node3D
 
-## Huizhou Ancient Water Town (Wunvzhou-inspired) Interactive Mobile 3D Map — v2.0
+## Huizhou Ancient Water Town (Wunvzhou-inspired) Multi-Platform 3D Map — v2.1
 ## Godot 4.8 GL Compatibility (GLES3)
 ## Features: Baked Vertex AO + Eave Glow Wall-Wash, Aspect-Matched Planar Water Reflection
 ##           (unoccluded & toggleable High/Low mobile tiers), 1P + 3P (SpringArm Raycast) +
@@ -82,51 +82,40 @@ var last_pinch_dist: float = 0.0
 var bob_time: float = 0.0
 var elapsed_time: float = 0.0
 
-# Platform-adaptive UI state (Android/iOS vs Windows/Linux Desktop)
+# Platform profile & OS-native HUD state (Windows Fluent / Linux Adwaita / Android Material You)
+var profile: OsProfile
+var active_hud: RefCounted
 var is_mobile_os: bool = false
 var force_mobile_ui: bool = false
+var ui_profile_override: String = ""
 var show_touch_controls: bool = false
 var platform_label: String = "Desktop"
+var render_scale: float = 1.0
+var fps_cap: int = 60
+var vsync_enabled: bool = true
+var audio_volume: float = 0.75
+var mouse_sens: float = 0.0046
+var haptics_enabled: bool = true
+var current_caption: String = ""
+var current_preset_name: String = ""
 
-# HUD refs
+# HUD refs (hud_root & joystick kept public for verification/tests)
 var hud_layer: CanvasLayer
 var hud_root: Control
-var top_panel: PanelContainer
-var bottom_panel: PanelContainer
 var joystick: TouchJoystick
-var jump_btn: Button
-var sprint_btn: Button
-var touch_toggle_btn: Button
-var fullscreen_btn: Button
-var desktop_hint_label: Label
-var crosshair_dot: ColorRect
-var mode_buttons: Dictionary = {}
-var preset_buttons: Array[Button] = []
-var time_slider: HSlider
-var time_label: Label
-var stats_label: Label
 var stats_visible: bool = false
 var hud_collapsed: bool = false
-var caption_label: Label
-var audio_btn: Button
-var gfx_btn: Button
-var auto_btn: Button
-var collapse_btn: Button
 
 # HUD theme: 0 = Sakura sáng nhẹ (mặc định), 1 = Đêm tối (cổ điển)
 const SETTINGS_PATH := "user://pctg_settings.cfg"
 var hud_theme: int = 0
 var hud_theme_forced: bool = false
-var hud_glass: StyleBoxFlat
-var hud_title: Label
-var hud_sun_lbl: Label
-var hud_night_lbl: Label
-var theme_btn: Button
-var hud_btns: Array[Dictionary] = []
 
 # CLI Verification mode (debug builds only)
 var verify_dir: String = ""
 var shot_hud_path: String = ""
+var shot_open_panel: bool = false
+var shot_mode_arg: String = ""
 var shot_hud_wait: int = 0
 var verify_stage: int = 0
 var verify_wait: int = 0
@@ -147,6 +136,7 @@ func _ready() -> void:
 	_build_ambient_particles()
 	_build_player_and_camera()
 	_setup_audio()
+	_apply_os_perf_settings()
 	_build_hud()
 	get_viewport().size_changed.connect(_apply_safe_area)
 
@@ -162,36 +152,54 @@ func _ready() -> void:
 		if player_visual:
 			player_visual.visible = false
 	elif not shot_hud_path.is_empty():
-		_set_view_mode(ViewMode.FIRST_PERSON)
+		if shot_mode_arg == "tour":
+			_set_view_mode(ViewMode.TOUR)
+		elif shot_mode_arg == "3p":
+			_set_view_mode(ViewMode.THIRD_PERSON)
+		else:
+			_set_view_mode(ViewMode.FIRST_PERSON)
 		apply_preset(3, true)
+		if shot_open_panel and active_hud:
+			active_hud.set_panel_open(true)
 		_update_mode_ui()
 		_apply_safe_area()
 
 
 func _detect_platform() -> void:
-	is_mobile_os = OS.has_feature("mobile") or OS.has_feature("android") or OS.has_feature("ios") or force_mobile_ui
+	profile = OsProfile.detect(ui_profile_override, force_mobile_ui)
+	is_mobile_os = profile.is_mobile_ui
+	platform_label = profile.os_name
 	show_touch_controls = is_mobile_os
-	if OS.has_feature("android") or force_mobile_ui:
-		platform_label = "Android"
-	elif OS.has_feature("ios"):
-		platform_label = "iOS"
-	elif OS.has_feature("windows"):
-		platform_label = "Windows"
-	elif OS.has_feature("linux"):
-		platform_label = "Linux"
-	else:
-		platform_label = OS.get_name()
+	render_scale = profile.render_scale
+	fps_cap = profile.max_fps_default
+	vsync_enabled = profile.vsync_default
+	mouse_sens = profile.mouse_sens_default
+	haptics_enabled = profile.haptics_supported
 	if OS.has_feature("mobile") or OS.has_feature("android") or OS.has_feature("ios"):
 		DisplayServer.screen_set_keep_on(true)
 	if not is_mobile_os:
-		DisplayServer.window_set_title("Cổ trấn Huy Châu v2.0 — %s" % platform_label)
+		DisplayServer.window_set_title("Cổ trấn Huy Châu v2.1 — %s" % platform_label)
 		DisplayServer.window_set_min_size(Vector2i(640, 360))
+
+
+func _apply_os_perf_settings() -> void:
+	RenderingServer.directional_shadow_atlas_set_size(profile.shadow_size, true)
+	Engine.max_fps = fps_cap
+	if not is_mobile_os and not DisplayServer.get_name().to_lower().contains("headless"):
+		DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_ENABLED if vsync_enabled else DisplayServer.VSYNC_DISABLED)
+	if is_inside_tree() and get_viewport():
+		get_viewport().scaling_3d_scale = render_scale
+	if audio_player:
+		audio_player.volume_db = linear_to_db(maxf(0.001, audio_volume))
+		audio_player.stream_paused = audio_muted
 
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_WM_GO_BACK_REQUEST:
-		# Android Back button: expand HUD -> exit 1P/3P to Tour -> quit cleanly
-		if hud_collapsed:
+		# Android Back button: close sheet -> expand HUD -> exit 1P/3P to Tour -> quit cleanly
+		if active_hud and bool(active_hud.panel_open) and not hud_collapsed:
+			active_hud.set_panel_open(false)
+		elif hud_collapsed:
 			_toggle_collapse()
 		elif view_mode != ViewMode.TOUR:
 			_set_view_mode(ViewMode.TOUR)
@@ -204,10 +212,10 @@ func _notification(what: int) -> void:
 		active_touches.clear()
 		last_pinch_dist = 0.0
 		touch_sprint_active = false
-		_update_sprint_btn()
 		joy_vec = Vector2.ZERO
 		if joystick:
 			joystick._reset()
+		_sync_hud()
 
 
 func _parse_user_args() -> void:
@@ -224,6 +232,16 @@ func _parse_user_args() -> void:
 				shot_hud_path = raw_hud.simplify_path()
 		elif arg == "--simulate-mobile":
 			force_mobile_ui = true
+		elif arg.begins_with("--ui-profile="):
+			var ov := arg.trim_prefix("--ui-profile=").to_lower()
+			if ov in ["windows", "win", "linux", "android", "mobile"]:
+				ui_profile_override = ov
+		elif arg == "--open-panel":
+			shot_open_panel = true
+		elif arg.begins_with("--shot-mode="):
+			var sm := arg.trim_prefix("--shot-mode=").to_lower()
+			if sm in ["tour", "1p", "3p"]:
+				shot_mode_arg = sm
 		elif arg == "--hud-theme=dark":
 			hud_theme = 1
 			hud_theme_forced = true
@@ -324,12 +342,14 @@ func _update_reflection_vp_size() -> void:
 		return
 	var rw: int
 	var rh: int
+	var rs := profile.refl_scale if profile else 0.38
+	var rc := profile.refl_cap if profile else 448
 	if vs.x >= vs.y:
-		rw = clampi(int(round(vs.x * 0.38)), 180, 448)
-		rh = clampi(int(round(float(rw) * (vs.y / vs.x))), 180, 448)
+		rw = clampi(int(round(vs.x * rs)), 180, rc)
+		rh = clampi(int(round(float(rw) * (vs.y / vs.x))), 180, rc)
 	else:
-		rh = clampi(int(round(vs.y * 0.38)), 180, 448)
-		rw = clampi(int(round(float(rh) * (vs.x / vs.y))), 180, 448)
+		rh = clampi(int(round(vs.y * rs)), 180, rc)
+		rw = clampi(int(round(float(rh) * (vs.x / vs.y))), 180, rc)
 	var target_sz := Vector2i(rw, rh)
 	if refl_vp.size != target_sz:
 		refl_vp.size = target_sz
@@ -597,7 +617,7 @@ func _build_ambient_particles() -> void:
 	# 1) Golden drifting fireflies / dusk motes
 	fireflies = GPUParticles3D.new()
 	fireflies.name = "FireflyMotes"
-	fireflies.amount = 54
+	fireflies.amount = profile.firefly_count if profile else 54
 	fireflies.lifetime = 5.0
 	fireflies.preprocess = 2.0
 	fireflies.position = Vector3(-2.0, 2.2, -4.0)
@@ -627,7 +647,7 @@ func _build_ambient_particles() -> void:
 	# 2) Subtle drifting red/rose flower petals localized cleanly in the persimmon courtyard
 	petals = GPUParticles3D.new()
 	petals.name = "FallingPetals"
-	petals.amount = 28
+	petals.amount = profile.petal_count if profile else 28
 	petals.lifetime = 7.5
 	petals.preprocess = 3.0
 	petals.position = Vector3(-10.5, 5.8, 9.6)
@@ -778,406 +798,263 @@ func _build_hud() -> void:
 	hud_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	hud_layer.add_child(hud_root)
 
-	var glass := StyleBoxFlat.new()
-	hud_glass = glass
-	glass.set_border_width_all(1)
-	glass.set_corner_radius_all(12)
-	glass.content_margin_left = 10
-	glass.content_margin_right = 10
-	glass.content_margin_top = 6
-	glass.content_margin_bottom = 6
+	match profile.kind:
+		OsProfile.Kind.WINDOWS:
+			active_hud = HudWindows.new()
+		OsProfile.Kind.ANDROID:
+			active_hud = HudAndroid.new()
+		_:
+			active_hud = HudLinux.new()
 
-	top_panel = PanelContainer.new()
-	top_panel.add_theme_stylebox_override("panel", glass)
-	top_panel.set_anchors_preset(Control.PRESET_TOP_WIDE)
-	top_panel.offset_left = 12
-	top_panel.offset_right = -12
-	top_panel.offset_top = 12
-	top_panel.offset_bottom = 58
-	hud_root.add_child(top_panel)
-
-	var top_hbox := HBoxContainer.new()
-	top_hbox.add_theme_constant_override("separation", 6)
-	top_panel.add_child(top_hbox)
-
-	var title := Label.new()
-	title.text = "Cổ trấn Huy Châu v2.0"
-	title.add_theme_font_size_override("font_size", 14)
-	hud_title = title
-	top_hbox.add_child(title)
-
-	var spacer := Control.new()
-	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	top_hbox.add_child(spacer)
-
-	for pair in [["1P", ViewMode.FIRST_PERSON], ["3P", ViewMode.THIRD_PERSON], ["Tour", ViewMode.TOUR]]:
-		var b := _make_pill_btn(pair[0], 12)
-		var m_val: int = pair[1]
-		b.pressed.connect(func(): _set_view_mode(m_val))
-		top_hbox.add_child(b)
-		mode_buttons[m_val] = b
-
-	var fsize_bar := 12 if is_mobile_os else 11
-	gfx_btn = _make_pill_btn("Đồ họa: Cao", fsize_bar)
-	gfx_btn.pressed.connect(_toggle_quality)
-	top_hbox.add_child(gfx_btn)
-
-	audio_btn = _make_pill_btn("Âm: Bật", fsize_bar)
-	audio_btn.pressed.connect(_toggle_audio)
-	top_hbox.add_child(audio_btn)
-
-	if not is_mobile_os:
-		touch_toggle_btn = _make_pill_btn("Cảm ứng", fsize_bar)
-		touch_toggle_btn.pressed.connect(func():
-			show_touch_controls = not show_touch_controls
-			_update_mode_ui()
-		)
-		top_hbox.add_child(touch_toggle_btn)
-
-		fullscreen_btn = _make_pill_btn("F11", fsize_bar)
-		fullscreen_btn.pressed.connect(_toggle_fullscreen)
-		top_hbox.add_child(fullscreen_btn)
-
-	theme_btn = _make_pill_btn("UI: Sakura", fsize_bar)
-	theme_btn.pressed.connect(_toggle_hud_theme)
-	top_hbox.add_child(theme_btn)
-
-	var stat_btn := _make_pill_btn("FPS", fsize_bar)
-	stat_btn.pressed.connect(func():
-		stats_visible = not stats_visible
-		stats_label.visible = stats_visible
-	)
-	top_hbox.add_child(stat_btn)
-
-	collapse_btn = _make_pill_btn("Thu gọn", fsize_bar)
-	collapse_btn.pressed.connect(_toggle_collapse)
-	top_hbox.add_child(collapse_btn)
-
-	stats_label = Label.new()
-	stats_label.visible = false
-	stats_label.position = Vector2(18, 66)
-	stats_label.add_theme_font_size_override("font_size", 12)
-	stats_label.add_theme_color_override("font_color", Color(0.98, 0.90, 0.74))
-	stats_label.add_theme_color_override("font_outline_color", Color(0.02, 0.03, 0.06, 0.92))
-	stats_label.add_theme_constant_override("outline_size", 3)
-	stats_label.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.85))
-	hud_root.add_child(stats_label)
-
-	caption_label = Label.new()
-	caption_label.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
-	caption_label.offset_left = 20
-	caption_label.offset_right = -20
-	caption_label.offset_top = -126
-	caption_label.offset_bottom = -102
-	caption_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	caption_label.add_theme_font_size_override("font_size", 12)
-	caption_label.add_theme_color_override("font_color", Color(1.0, 0.94, 0.82, 0.98))
-	caption_label.add_theme_color_override("font_outline_color", Color(0.02, 0.03, 0.06, 0.92))
-	caption_label.add_theme_constant_override("outline_size", 3)
-	caption_label.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.9))
-	hud_root.add_child(caption_label)
-
-	bottom_panel = PanelContainer.new()
-	bottom_panel.add_theme_stylebox_override("panel", glass)
-	bottom_panel.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
-	bottom_panel.offset_left = 12
-	bottom_panel.offset_right = -12
-	bottom_panel.offset_top = -98
-	bottom_panel.offset_bottom = -12
-	hud_root.add_child(bottom_panel)
-
-	var bot_vbox := VBoxContainer.new()
-	bot_vbox.add_theme_constant_override("separation", 6)
-	bottom_panel.add_child(bot_vbox)
-
-	var scroll := ScrollContainer.new()
-	scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	scroll.custom_minimum_size = Vector2(0, 34)
-	bot_vbox.add_child(scroll)
-
-	var preset_row := HBoxContainer.new()
-	preset_row.add_theme_constant_override("separation", 6)
-	scroll.add_child(preset_row)
-
-	for i in range(presets.size()):
-		var p: Dictionary = presets[i]
-		var pb := _make_pill_btn(str(p.get("name", "Preset " + str(i + 1))), 12)
-		var idx := i
-		pb.pressed.connect(func():
-			auto_tour = false
-			_update_auto_btn()
-			_set_view_mode(ViewMode.TOUR)
-			apply_preset(idx, false)
-		)
-		preset_row.add_child(pb)
-		preset_buttons.append(pb)
-
-	var time_row := HBoxContainer.new()
-	time_row.add_theme_constant_override("separation", 10)
-	bot_vbox.add_child(time_row)
-
-	var sun_lbl := Label.new()
-	sun_lbl.text = "Hoàng hôn"
-	sun_lbl.add_theme_font_size_override("font_size", 12)
-	hud_sun_lbl = sun_lbl
-	time_row.add_child(sun_lbl)
-
-	time_slider = HSlider.new()
-	time_slider.focus_mode = Control.FOCUS_NONE
-	time_slider.min_value = 0.0
-	time_slider.max_value = 1.0
-	time_slider.step = 0.01
-	time_slider.value = night_factor
-	time_slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	time_slider.value_changed.connect(func(v: float):
-		target_night = v
-		night_factor = v
-		_apply_lighting_state()
-	)
-	time_row.add_child(time_slider)
-
-	var night_lbl := Label.new()
-	night_lbl.text = "Đêm"
-	night_lbl.add_theme_font_size_override("font_size", 12)
-	hud_night_lbl = night_lbl
-	time_row.add_child(night_lbl)
-
-	time_label = Label.new()
-	time_label.text = "8%"
-	time_label.custom_minimum_size = Vector2(36, 0)
-	time_label.add_theme_font_size_override("font_size", 12)
-	time_row.add_child(time_label)
-
-	var day_night_btn := _make_pill_btn("Đổi sáng/đêm", 11)
-	day_night_btn.pressed.connect(func(): target_night = 0.96 if target_night < 0.5 else 0.08)
-	time_row.add_child(day_night_btn)
-
-	auto_btn = _make_pill_btn("Auto Tour", 11)
-	auto_btn.pressed.connect(func():
-		auto_tour = not auto_tour
-		auto_tour_timer = 0.0
-		if auto_tour:
-			_set_view_mode(ViewMode.TOUR)
-		_update_auto_btn()
-	)
-	time_row.add_child(auto_btn)
-
-	# Subtle centered crosshair dot shown only during desktop FPS pointer-lock
-	crosshair_dot = ColorRect.new()
-	crosshair_dot.color = Color(1.0, 0.90, 0.65, 0.80)
-	crosshair_dot.size = Vector2(4, 4)
-	crosshair_dot.set_anchors_preset(Control.PRESET_CENTER)
-	crosshair_dot.offset_left = -2
-	crosshair_dot.offset_top = -2
-	crosshair_dot.offset_right = 2
-	crosshair_dot.offset_bottom = 2
-	crosshair_dot.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	crosshair_dot.visible = false
-	hud_root.add_child(crosshair_dot)
-
-	# Desktop hotkey hint strip (hidden on mobile OS)
-	desktop_hint_label = Label.new()
-	desktop_hint_label.visible = not is_mobile_os
-	desktop_hint_label.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
-	desktop_hint_label.offset_left = 20
-	desktop_hint_label.offset_right = -20
-	desktop_hint_label.offset_top = -144
-	desktop_hint_label.offset_bottom = -124
-	desktop_hint_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	desktop_hint_label.add_theme_font_size_override("font_size", 11)
-	desktop_hint_label.add_theme_color_override("font_color", Color(0.96, 0.92, 0.84, 0.92))
-	desktop_hint_label.add_theme_color_override("font_outline_color", Color(0.02, 0.03, 0.06, 0.92))
-	desktop_hint_label.add_theme_constant_override("outline_size", 3)
-	desktop_hint_label.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.85))
-	desktop_hint_label.text = "%s · Click khóa / Esc·Tab thả · WASD đi · Shift chạy · Space nhảy · 1-6 · N · G · M · T giao diện · F11 · H" % platform_label
-	hud_root.add_child(desktop_hint_label)
-
-	var joy_sz := 156 if is_mobile_os else 140
-	joystick = TouchJoystick.new()
-	joystick.custom_minimum_size = Vector2(joy_sz, joy_sz)
-	joystick.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
-	joystick.offset_left = 24
-	joystick.offset_right = 24 + joy_sz
-	joystick.offset_top = -(116 + joy_sz)
-	joystick.offset_bottom = -116
-	joystick.value_changed.connect(func(v: Vector2): joy_vec = v)
-	hud_root.add_child(joystick)
-
-	var btn_h := 56 if is_mobile_os else 48
-	jump_btn = _make_pill_btn("Nhảy", 14 if is_mobile_os else 13)
-	jump_btn.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
-	jump_btn.offset_left = -108
-	jump_btn.offset_right = -24
-	jump_btn.offset_top = -(124 + btn_h)
-	jump_btn.offset_bottom = -124
-	jump_btn.pressed.connect(func():
-		if player.is_on_floor() and view_mode != ViewMode.TOUR:
-			player.velocity.y = 4.8
-	)
-	hud_root.add_child(jump_btn)
-
-	sprint_btn = _make_pill_btn("Chạy", 14 if is_mobile_os else 12)
-	sprint_btn.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
-	sprint_btn.offset_left = -108
-	sprint_btn.offset_right = -24
-	sprint_btn.offset_top = -(134 + btn_h * 2)
-	sprint_btn.offset_bottom = -(134 + btn_h)
-	sprint_btn.pressed.connect(func():
-		touch_sprint_active = not touch_sprint_active
-		_update_sprint_btn()
-	)
-	hud_root.add_child(sprint_btn)
-
-	_apply_hud_theme()
+	active_hud.build(self, hud_root, profile, presets)
+	joystick = active_hud.joystick
+	active_hud.apply_theme(hud_theme)
+	_sync_hud()
 
 
-func _make_pill_btn(label_txt: String, fsize: int) -> Button:
-	var b := Button.new()
-	b.text = label_txt
-	b.focus_mode = Control.FOCUS_NONE
-	b.add_theme_font_size_override("font_size", fsize)
-	var st := StyleBoxFlat.new()
-	st.set_border_width_all(1)
-	st.set_corner_radius_all(8)
-	var pad_x := 12 if is_mobile_os else 8
-	var pad_y := 7 if is_mobile_os else 4
-	st.content_margin_left = pad_x
-	st.content_margin_right = pad_x
-	st.content_margin_top = pad_y
-	st.content_margin_bottom = pad_y
-	b.add_theme_stylebox_override("normal", st)
-	var st_h := st.duplicate() as StyleBoxFlat
-	b.add_theme_stylebox_override("hover", st_h)
-	b.add_theme_stylebox_override("pressed", st_h)
-	hud_btns.append({"btn": b, "n": st, "h": st_h})
-	return b
+func _sync_hud() -> void:
+	if active_hud == null:
+		return
+	active_hud.sync_state({
+		"view_mode": view_mode,
+		"collapsed": hud_collapsed,
+		"show_touch": show_touch_controls,
+		"touch_sprint": touch_sprint_active,
+		"preset_idx": active_preset_idx,
+		"preset_name": current_preset_name,
+		"caption": current_caption,
+		"night": night_factor,
+		"auto_tour": auto_tour,
+		"high_quality": high_quality,
+		"vsync": vsync_enabled,
+		"audio_muted": audio_muted,
+		"volume": audio_volume,
+		"mouse_sens": mouse_sens,
+		"render_scale": render_scale,
+		"fps_cap": fps_cap,
+		"haptics": haptics_enabled,
+		"stats_visible": stats_visible,
+		"mouse_captured": mouse_captured,
+	})
+	_apply_safe_area()
 
 
-func _pal() -> Dictionary:
-	if hud_theme == 0:
-		return {
-			"panel_bg": Color(1.0, 0.965, 0.965, 0.86), "panel_border": Color(0.94, 0.56, 0.69, 0.60), "shadow": Color(0.45, 0.12, 0.25, 0.18),
-			"btn_bg": Color(1.0, 1.0, 1.0, 0.78), "btn_hover": Color(1.0, 0.86, 0.91, 0.98), "btn_border": Color(0.86, 0.38, 0.55, 0.50),
-			"btn_text": Color(0.30, 0.13, 0.20), "title": Color(0.58, 0.14, 0.32), "sun": Color(0.56, 0.24, 0.02), "night": Color(0.33, 0.31, 0.66),
-			"label": Color(0.30, 0.13, 0.20), "on": Color(1.0, 0.68, 0.80), "off": Color(1, 1, 1, 1),
-			"track": Color(0.86, 0.38, 0.55, 0.24), "fill": Color(0.92, 0.46, 0.64, 0.95), "knob": Color(1, 1, 1, 1), "knob_edge": Color(0.86, 0.38, 0.55, 1),
-			"joy_fill": Color(1, 1, 1, 0.30), "joy_line": Color(0.92, 0.46, 0.64, 0.85), "joy_inner": Color(0.92, 0.46, 0.64, 0.35),
-			"joy_knob": Color(1.0, 0.70, 0.82, 0.92), "joy_edge": Color(1, 1, 1, 0.95),
-		}
-	return {
-		"panel_bg": Color(0.06, 0.07, 0.11, 0.84), "panel_border": Color(0.95, 0.72, 0.34, 0.48), "shadow": Color(0, 0, 0, 0.0),
-		"btn_bg": Color(0.14, 0.14, 0.19, 0.84), "btn_hover": Color(0.32, 0.24, 0.16, 0.92), "btn_border": Color(0.95, 0.72, 0.34, 0.50),
-		"btn_text": Color(0.98, 0.93, 0.84), "title": Color(1.0, 0.86, 0.56), "sun": Color(1.0, 0.72, 0.34), "night": Color(0.68, 0.78, 1.0),
-		"label": Color(0.98, 0.93, 0.84), "on": Color(1.0, 0.84, 0.42), "off": Color(1, 1, 1, 0.80),
-		"track": Color(1, 1, 1, 0.16), "fill": Color(0.95, 0.72, 0.34, 0.85), "knob": Color(1.0, 0.86, 0.56, 1), "knob_edge": Color(0.55, 0.34, 0.12, 1),
-		"joy_fill": Color(0.08, 0.08, 0.11, 0.36), "joy_line": Color(0.95, 0.72, 0.34, 0.45), "joy_inner": Color(1.0, 0.85, 0.58, 0.18),
-		"joy_knob": Color(0.98, 0.74, 0.34, 0.78), "joy_edge": Color(1.0, 0.94, 0.82, 0.85),
-	}
+# Public HUD callbacks (called by HudWindows / HudLinux / HudAndroid)
+func hud_set_mode(m: int) -> void:
+	_set_view_mode(m)
 
 
-func _on_col() -> Color:
-	return _pal()["on"]
+func hud_cycle_mode() -> void:
+	_set_view_mode((view_mode + 1) % 3)
 
 
-func _off_col() -> Color:
-	return _pal()["off"]
+func hud_select_preset(idx: int) -> void:
+	auto_tour = false
+	_set_view_mode(ViewMode.TOUR)
+	apply_preset(idx, false)
+	_sync_hud()
 
 
-func _dot_tex(fill: Color, edge: Color, r: int) -> ImageTexture:
-	var sz := r * 2 + 4
-	var img := Image.create(sz, sz, false, Image.FORMAT_RGBA8)
-	var c := Vector2(sz, sz) * 0.5 - Vector2(0.5, 0.5)
-	for y in range(sz):
-		for x in range(sz):
-			var d := Vector2(x, y).distance_to(c)
-			var a := clampf(float(r) + 0.5 - d, 0.0, 1.0)
-			if a <= 0.0:
-				continue
-			var col := edge if d > float(r) - 1.8 else fill
-			col.a *= a
-			img.set_pixel(x, y, col)
-	return ImageTexture.create_from_image(img)
+func hud_set_night(v: float) -> void:
+	if not is_finite(v):
+		return
+	target_night = clampf(v, 0.0, 1.0)
+	night_factor = target_night
+	_apply_lighting_state()
+	_sync_hud()
 
 
-func _apply_hud_theme() -> void:
-	var p := _pal()
-	if hud_glass:
-		hud_glass.bg_color = p["panel_bg"]
-		hud_glass.border_color = p["panel_border"]
-		hud_glass.shadow_color = p["shadow"]
-		hud_glass.shadow_size = 8
-		hud_glass.shadow_offset = Vector2(0, 2)
-	for d in hud_btns:
-		var b: Button = d["btn"]
-		var sn: StyleBoxFlat = d["n"]
-		var sh: StyleBoxFlat = d["h"]
-		sn.bg_color = p["btn_bg"]
-		sn.border_color = p["btn_border"]
-		sh.bg_color = p["btn_hover"]
-		sh.border_color = p["btn_border"]
-		for cname in ["font_color", "font_hover_color", "font_pressed_color", "font_focus_color"]:
-			b.add_theme_color_override(cname, p["btn_text"])
-	if hud_title:
-		hud_title.add_theme_color_override("font_color", p["title"])
-	if hud_sun_lbl:
-		hud_sun_lbl.add_theme_color_override("font_color", p["sun"])
-	if hud_night_lbl:
-		hud_night_lbl.add_theme_color_override("font_color", p["night"])
-	if time_label:
-		time_label.add_theme_color_override("font_color", p["label"])
-	if time_slider:
-		var track := StyleBoxFlat.new()
-		track.bg_color = p["track"]
-		track.set_corner_radius_all(4)
-		track.content_margin_top = 4
-		track.content_margin_bottom = 4
-		var fill := StyleBoxFlat.new()
-		fill.bg_color = p["fill"]
-		fill.set_corner_radius_all(4)
-		fill.content_margin_top = 4
-		fill.content_margin_bottom = 4
-		time_slider.add_theme_stylebox_override("slider", track)
-		time_slider.add_theme_stylebox_override("grabber_area", fill)
-		time_slider.add_theme_stylebox_override("grabber_area_highlight", fill)
-		var dot := _dot_tex(p["knob"], p["knob_edge"], 9)
-		time_slider.add_theme_icon_override("grabber", dot)
-		time_slider.add_theme_icon_override("grabber_highlight", dot)
-	if joystick:
-		joystick.apply_colors(p["joy_fill"], p["joy_line"], p["joy_inner"], p["joy_knob"], p["joy_edge"])
-	if theme_btn:
-		theme_btn.text = "UI: Sakura" if hud_theme == 0 else "UI: Tối"
-	_update_mode_ui()
-	_update_sprint_btn()
-	_update_auto_btn()
-	_refresh_preset_buttons()
+func hud_set_night_smooth(v: float) -> void:
+	if not is_finite(v):
+		return
+	target_night = clampf(v, 0.0, 1.0)
 
 
-func _refresh_preset_buttons() -> void:
-	for i in range(preset_buttons.size()):
-		preset_buttons[i].modulate = _on_col() if i == active_preset_idx else _off_col()
+func hud_toggle_day_night() -> void:
+	target_night = 0.96 if target_night < 0.5 else 0.08
+
+
+func hud_toggle_auto_tour() -> void:
+	auto_tour = not auto_tour
+	auto_tour_timer = 0.0
+	if auto_tour:
+		_set_view_mode(ViewMode.TOUR)
+	_sync_hud()
+
+
+func hud_toggle_quality() -> void:
+	_toggle_quality()
+	_save_settings()
+
+
+func hud_toggle_audio() -> void:
+	_toggle_audio()
+
+
+func hud_set_volume(v: float) -> void:
+	if not is_finite(v):
+		return
+	audio_volume = clampf(v, 0.0, 1.0)
+	if audio_player:
+		audio_player.volume_db = linear_to_db(maxf(0.001, audio_volume))
+	if audio_volume <= 0.01 and not audio_muted:
+		audio_muted = true
+		if audio_player:
+			audio_player.stream_paused = true
+	elif audio_volume > 0.01 and audio_muted:
+		audio_muted = false
+		if audio_player:
+			audio_player.stream_paused = false
+	_save_settings()
+	_sync_hud()
+
+
+func hud_set_mouse_sens(v: float) -> void:
+	if not is_finite(v):
+		return
+	mouse_sens = clampf(v, 0.002, 0.010)
+	_save_settings()
+	_sync_hud()
+
+
+func hud_set_render_scale(v: float) -> void:
+	if not is_finite(v):
+		return
+	render_scale = clampf(v, 0.65, 1.25)
+	if is_inside_tree() and get_viewport():
+		get_viewport().scaling_3d_scale = render_scale
+	_save_settings()
+	_sync_hud()
+
+
+func hud_set_fps_cap(cap: int) -> void:
+	if cap not in [0, 30, 60]:
+		return
+	fps_cap = cap
+	Engine.max_fps = fps_cap
+	_save_settings()
+	_sync_hud()
+
+
+func hud_toggle_vsync() -> void:
+	vsync_enabled = not vsync_enabled
+	if not is_mobile_os and not DisplayServer.get_name().to_lower().contains("headless"):
+		DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_ENABLED if vsync_enabled else DisplayServer.VSYNC_DISABLED)
+	_save_settings()
+	_sync_hud()
+
+
+func hud_toggle_theme() -> void:
+	_toggle_hud_theme()
+
+
+func hud_toggle_touch() -> void:
+	show_touch_controls = not show_touch_controls
+	_sync_hud()
+
+
+func hud_toggle_fullscreen() -> void:
+	_toggle_fullscreen()
+
+
+func hud_toggle_stats() -> void:
+	stats_visible = not stats_visible
+	_sync_hud()
+
+
+func hud_toggle_collapse() -> void:
+	_toggle_collapse()
+
+
+func hud_toggle_haptics() -> void:
+	haptics_enabled = not haptics_enabled
+	_save_settings()
+	_sync_hud()
+
+
+func hud_haptic() -> void:
+	if haptics_enabled and profile and profile.haptics_supported:
+		Input.vibrate_handheld(16)
+
+
+func hud_set_joy(v: Vector2) -> void:
+	joy_vec = v
+
+
+func hud_jump() -> void:
+	if player and player.is_on_floor() and view_mode != ViewMode.TOUR:
+		player.velocity.y = 4.8
+
+
+func hud_toggle_sprint() -> void:
+	touch_sprint_active = not touch_sprint_active
+	_sync_hud()
+
+
+func hud_request_sync() -> void:
+	_sync_hud()
 
 
 func _toggle_hud_theme() -> void:
 	hud_theme = 1 - hud_theme
-	_apply_hud_theme()
+	if active_hud:
+		active_hud.apply_theme(hud_theme)
+	_sync_hud()
 	_save_settings()
 
 
 func _load_settings() -> void:
-	if hud_theme_forced or not verify_dir.is_empty() or not shot_hud_path.is_empty():
+	if hud_theme_forced or force_mobile_ui or not ui_profile_override.is_empty() or not verify_dir.is_empty() or not shot_hud_path.is_empty():
 		return
 	var cf := ConfigFile.new()
-	if cf.load(SETTINGS_PATH) == OK:
-		var raw: Variant = cf.get_value("ui", "theme", 0)
-		if typeof(raw) == TYPE_INT:
-			hud_theme = clampi(int(raw), 0, 1)
+	if cf.load(SETTINGS_PATH) != OK:
+		return
+	var raw_t: Variant = cf.get_value("ui", "theme", hud_theme)
+	if typeof(raw_t) == TYPE_INT:
+		hud_theme = clampi(int(raw_t), 0, 1)
+	var raw_rs: Variant = cf.get_value("perf", "render_scale", render_scale)
+	if typeof(raw_rs) == TYPE_FLOAT or typeof(raw_rs) == TYPE_INT:
+		var rs := float(raw_rs)
+		if is_finite(rs):
+			render_scale = clampf(rs, 0.65, 1.25)
+	var raw_fps: Variant = cf.get_value("perf", "fps_cap", fps_cap)
+	if typeof(raw_fps) == TYPE_INT and int(raw_fps) in [0, 30, 60]:
+		fps_cap = int(raw_fps)
+	var raw_vs: Variant = cf.get_value("perf", "vsync", vsync_enabled)
+	if typeof(raw_vs) == TYPE_BOOL:
+		vsync_enabled = bool(raw_vs)
+	var raw_vol: Variant = cf.get_value("audio", "volume", audio_volume)
+	if typeof(raw_vol) == TYPE_FLOAT or typeof(raw_vol) == TYPE_INT:
+		var vol := float(raw_vol)
+		if is_finite(vol):
+			audio_volume = clampf(vol, 0.0, 1.0)
+	var raw_muted: Variant = cf.get_value("audio", "muted", audio_volume <= 0.01)
+	if typeof(raw_muted) == TYPE_BOOL:
+		audio_muted = bool(raw_muted) or (audio_volume <= 0.01)
+	else:
+		audio_muted = (audio_volume <= 0.01)
+	var raw_ms: Variant = cf.get_value("input", "mouse_sens", mouse_sens)
+	if typeof(raw_ms) == TYPE_FLOAT or typeof(raw_ms) == TYPE_INT:
+		var ms := float(raw_ms)
+		if is_finite(ms):
+			mouse_sens = clampf(ms, 0.002, 0.010)
+	var raw_hp: Variant = cf.get_value("input", "haptics", haptics_enabled)
+	if typeof(raw_hp) == TYPE_BOOL:
+		haptics_enabled = bool(raw_hp)
 
 
 func _save_settings() -> void:
-	if hud_theme_forced or not verify_dir.is_empty() or not shot_hud_path.is_empty():
+	if hud_theme_forced or force_mobile_ui or not ui_profile_override.is_empty() or not verify_dir.is_empty() or not shot_hud_path.is_empty():
 		return
 	var cf := ConfigFile.new()
 	cf.set_value("ui", "theme", hud_theme)
+	cf.set_value("perf", "render_scale", render_scale)
+	cf.set_value("perf", "fps_cap", fps_cap)
+	cf.set_value("perf", "vsync", vsync_enabled)
+	cf.set_value("audio", "volume", audio_volume)
+	cf.set_value("audio", "muted", audio_muted)
+	cf.set_value("input", "mouse_sens", mouse_sens)
+	cf.set_value("input", "haptics", haptics_enabled)
 	var err := cf.save(SETTINGS_PATH)
 	if err != OK:
 		push_warning("Could not save HUD settings to %s (err=%d)" % [SETTINGS_PATH, err])
@@ -1189,8 +1066,6 @@ func _toggle_quality() -> void:
 
 
 func _apply_quality_tier() -> void:
-	if gfx_btn:
-		gfx_btn.text = "Đồ họa: Cao" if high_quality else "Đồ họa: Nhẹ"
 	if refl_vp:
 		if high_quality:
 			_sync_reflection_camera(true)
@@ -1212,7 +1087,9 @@ func _apply_quality_tier() -> void:
 	if petals:
 		petals.visible = high_quality
 	if is_inside_tree() and get_viewport():
-		get_viewport().msaa_3d = Viewport.MSAA_2X if high_quality else Viewport.MSAA_DISABLED
+		var target_msaa := profile.msaa_default if profile else Viewport.MSAA_2X
+		get_viewport().msaa_3d = target_msaa if high_quality else Viewport.MSAA_DISABLED
+	_sync_hud()
 
 
 func _set_view_mode(m: int) -> void:
@@ -1223,7 +1100,6 @@ func _set_view_mode(m: int) -> void:
 		touch_sprint_active = false
 	if view_mode != ViewMode.TOUR:
 		auto_tour = false
-		_update_auto_btn()
 		if prev_mode == ViewMode.TOUR:
 			var cur := camera.global_position
 			var sp: Array = meta.get("spawn_1p", [4.4, 0.1, 18.0])
@@ -1233,7 +1109,6 @@ func _set_view_mode(m: int) -> void:
 				safe_x = float(sp[0])
 				safe_z = float(sp[2])
 			else:
-				# Capsule physics overlap check matching Player's CapsuleShape3D (radius=0.35, height=1.65)
 				var candidate := Vector3(safe_x, 0.95, safe_z)
 				var cap := CapsuleShape3D.new()
 				cap.radius = 0.35
@@ -1255,94 +1130,32 @@ func _update_mode_ui() -> void:
 		player_visual.visible = (view_mode == ViewMode.THIRD_PERSON)
 	if player_lantern_light:
 		player_lantern_light.visible = (view_mode == ViewMode.THIRD_PERSON)
-	var touch_vis := show_touch_controls and (view_mode != ViewMode.TOUR) and not hud_collapsed
-	if joystick:
-		joystick.visible = touch_vis
-	if jump_btn:
-		jump_btn.visible = touch_vis
-	if sprint_btn:
-		sprint_btn.visible = touch_vis
-		_update_sprint_btn()
-	if touch_toggle_btn:
-		touch_toggle_btn.modulate = _on_col() if show_touch_controls else _off_col()
-	if crosshair_dot:
-		crosshair_dot.visible = mouse_captured and (view_mode == ViewMode.FIRST_PERSON)
-	if desktop_hint_label:
-		desktop_hint_label.visible = (not is_mobile_os) and (not hud_collapsed)
-	for m in mode_buttons:
-		var b: Button = mode_buttons[m]
-		b.modulate = _on_col() if int(m) == view_mode else _off_col()
+	_sync_hud()
 
 
 func _update_sprint_btn() -> void:
-	if sprint_btn:
-		sprint_btn.text = "Chạy: Bật" if touch_sprint_active else "Chạy"
-		sprint_btn.modulate = _on_col() if touch_sprint_active else _off_col()
+	_sync_hud()
 
 
 func _apply_safe_area() -> void:
-	if not hud_root or not is_inside_tree():
+	if not hud_root or not is_inside_tree() or active_hud == null:
 		return
-	var left_in := 12.0
-	var right_in := 12.0
-	var top_in := 12.0
-	var bot_in := 12.0
+	var insets := Vector4(12.0, 12.0, 12.0, 12.0)
+	var vs := get_viewport().get_visible_rect().size
 	if is_mobile_os:
 		var sa := DisplayServer.get_display_safe_area()
 		var wp := DisplayServer.window_get_position()
 		var ws := DisplayServer.window_get_size()
-		var vs := get_viewport().get_visible_rect().size
 		if sa.size.x > 0 and sa.size.y > 0 and ws.x > 0 and ws.y > 0 and vs.x > 0.0 and vs.y > 0.0:
 			var sx := vs.x / float(ws.x)
 			var sy := vs.y / float(ws.y)
 			var rel_x := sa.position.x - wp.x
 			var rel_y := sa.position.y - wp.y
-			left_in = maxf(12.0, float(maxf(0, rel_x)) * sx + 8.0)
-			top_in = maxf(12.0, float(maxf(0, rel_y)) * sy + 6.0)
-			right_in = maxf(12.0, float(maxf(0, ws.x - (rel_x + sa.size.x))) * sx + 8.0)
-			bot_in = maxf(12.0, float(maxf(0, ws.y - (rel_y + sa.size.y))) * sy + 6.0)
-	if top_panel:
-		top_panel.offset_left = left_in
-		top_panel.offset_right = -right_in
-		top_panel.offset_top = top_in
-		top_panel.offset_bottom = top_in + (50.0 if is_mobile_os else 46.0)
-	if bottom_panel:
-		var bh := 96.0 if is_mobile_os else 86.0
-		bottom_panel.offset_left = left_in
-		bottom_panel.offset_right = -right_in
-		bottom_panel.offset_bottom = -bot_in
-		bottom_panel.offset_top = -(bot_in + bh)
-	if caption_label:
-		var base_b := bot_in + (96.0 if is_mobile_os else 86.0) + 6.0
-		caption_label.offset_left = left_in + 8.0
-		caption_label.offset_right = -(right_in + 8.0)
-		caption_label.offset_bottom = -base_b
-		caption_label.offset_top = -(base_b + 22.0)
-	if desktop_hint_label:
-		var hb := bot_in + 118.0
-		desktop_hint_label.offset_bottom = -hb
-		desktop_hint_label.offset_top = -(hb + 20.0)
-	if stats_label:
-		stats_label.position = Vector2(left_in + 6.0, top_in + (56.0 if is_mobile_os else 52.0))
-	if joystick:
-		var joy_sz := 156.0 if is_mobile_os else 140.0
-		var jbot := bot_in + (108.0 if is_mobile_os else 102.0)
-		joystick.offset_left = left_in + 10.0
-		joystick.offset_right = left_in + 10.0 + joy_sz
-		joystick.offset_bottom = -jbot
-		joystick.offset_top = -(jbot + joy_sz)
-	var btn_h := 56.0 if is_mobile_os else 48.0
-	var bbot := bot_in + (112.0 if is_mobile_os else 106.0)
-	if jump_btn:
-		jump_btn.offset_right = -(right_in + 10.0)
-		jump_btn.offset_left = -(right_in + 98.0)
-		jump_btn.offset_bottom = -bbot
-		jump_btn.offset_top = -(bbot + btn_h)
-	if sprint_btn:
-		sprint_btn.offset_right = -(right_in + 10.0)
-		sprint_btn.offset_left = -(right_in + 98.0)
-		sprint_btn.offset_bottom = -(bbot + btn_h + 10.0)
-		sprint_btn.offset_top = -(bbot + btn_h * 2.0 + 10.0)
+			insets.x = maxf(12.0, float(maxf(0, rel_x)) * sx + 8.0)
+			insets.y = maxf(12.0, float(maxf(0, rel_y)) * sy + 6.0)
+			insets.z = maxf(12.0, float(maxf(0, ws.x - (rel_x + sa.size.x))) * sx + 8.0)
+			insets.w = maxf(12.0, float(maxf(0, ws.y - (rel_y + sa.size.y))) * sy + 6.0)
+	active_hud.apply_safe_area(insets, vs)
 
 
 func _toggle_fullscreen() -> void:
@@ -1360,8 +1173,7 @@ func _set_mouse_capture(active: bool) -> void:
 		return
 	mouse_captured = active
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED if active else Input.MOUSE_MODE_VISIBLE
-	if crosshair_dot:
-		crosshair_dot.visible = mouse_captured and (view_mode == ViewMode.FIRST_PERSON)
+	_sync_hud()
 
 
 func _release_mouse_capture() -> void:
@@ -1370,25 +1182,20 @@ func _release_mouse_capture() -> void:
 
 
 func _update_auto_btn() -> void:
-	if auto_btn:
-		auto_btn.text = "Dừng Tour" if auto_tour else "Auto Tour"
-		auto_btn.modulate = _on_col() if auto_tour else _off_col()
+	_sync_hud()
 
 
 func _toggle_audio() -> void:
 	audio_muted = not audio_muted
 	if audio_player:
 		audio_player.stream_paused = audio_muted
-	if audio_btn:
-		audio_btn.text = "Âm: Tắt" if audio_muted else "Âm: Bật"
+	_save_settings()
+	_sync_hud()
 
 
 func _toggle_collapse() -> void:
 	hud_collapsed = not hud_collapsed
-	bottom_panel.visible = not hud_collapsed
-	caption_label.visible = not hud_collapsed
-	collapse_btn.text = "Mở HUD" if hud_collapsed else "Thu gọn"
-	_update_mode_ui()
+	_sync_hud()
 
 
 func apply_preset(idx: int, instant: bool = false) -> void:
@@ -1421,17 +1228,15 @@ func apply_preset(idx: int, instant: bool = false) -> void:
 		camera.look_at(tour_target, Vector3.UP)
 		_sync_reflection_camera(true)
 		_apply_lighting_state()
-		if time_slider:
-			time_slider.set_value_no_signal(night_factor)
 	else:
 		tour_from_pos = camera.global_position
 		tour_from_target = tour_target
 		tour_from_fov = camera.fov
 		tour_transition_t = 0.0
 
-	if caption_label:
-		caption_label.text = str(p.get("desc", ""))
-	_refresh_preset_buttons()
+	current_caption = str(p.get("desc", ""))
+	current_preset_name = str(p.get("name", ""))
+	_sync_hud()
 
 
 func _sync_reflection_camera(force_update: bool = false) -> void:
@@ -1449,7 +1254,8 @@ func _sync_reflection_camera(force_update: bool = false) -> void:
 	# Only re-render planar mirror when camera moves or every 4th frame (huge mobile speedup!)
 	var moved := refl_cam.global_transform.origin.distance_squared_to(last_refl_xf.origin) > 0.002 \
 		or refl_cam.global_transform.basis.z.dot(last_refl_xf.basis.z) < 0.9995
-	if force_update or moved or (refl_frame_counter % 4 == 0):
+	var ri := profile.refl_interval if profile else 4
+	if force_update or moved or (refl_frame_counter % ri == 0):
 		last_refl_xf = refl_cam.global_transform
 		refl_vp.render_target_update_mode = SubViewport.UPDATE_ONCE
 
@@ -1506,8 +1312,7 @@ func _apply_lighting_state() -> void:
 		player_lantern_light.light_energy = lerpf(0.4, 1.4, n)
 	if high_quality and refl_vp:
 		refl_vp.render_target_update_mode = SubViewport.UPDATE_ONCE
-	if time_label:
-		time_label.text = "%d%%" % int(round(n * 100.0))
+
 
 
 func _input(event: InputEvent) -> void:
@@ -1540,6 +1345,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			if view_mode == ViewMode.TOUR:
 				orbit_dist = clampf(orbit_dist - 1.2, 2.5, 38.0)
 				is_orbit_custom = true
+				tour_transition_t = 1.0
 				auto_tour = false
 				_update_auto_btn()
 			elif view_mode == ViewMode.THIRD_PERSON:
@@ -1548,6 +1354,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			if view_mode == ViewMode.TOUR:
 				orbit_dist = clampf(orbit_dist + 1.2, 2.5, 38.0)
 				is_orbit_custom = true
+				tour_transition_t = 1.0
 				auto_tour = false
 				_update_auto_btn()
 			elif view_mode == ViewMode.THIRD_PERSON:
@@ -1576,6 +1383,7 @@ func _unhandled_input(event: InputEvent) -> void:
 				if view_mode == ViewMode.TOUR:
 					orbit_dist = clampf(orbit_dist - diff * 0.04, 2.5, 38.0)
 					is_orbit_custom = true
+					tour_transition_t = 1.0
 					auto_tour = false
 					_update_auto_btn()
 				elif view_mode == ViewMode.THIRD_PERSON:
@@ -1589,8 +1397,13 @@ func _unhandled_input(event: InputEvent) -> void:
 		if k == KEY_ESCAPE:
 			if mouse_captured:
 				_release_mouse_capture()
+			elif active_hud and bool(active_hud.panel_open) and not hud_collapsed:
+				active_hud.set_panel_open(false)
 			elif hud_collapsed:
 				_toggle_collapse()
+		elif k == KEY_F2:
+			if active_hud:
+				active_hud.toggle_panel()
 		elif k == KEY_F11 or (k == KEY_ENTER and ke.alt_pressed):
 			_toggle_fullscreen()
 		elif k == KEY_H:
@@ -1614,11 +1427,12 @@ func _unhandled_input(event: InputEvent) -> void:
 
 
 func _apply_look_delta(rel: Vector2) -> void:
-	var sens := 0.0055
+	var sens := mouse_sens
 	if view_mode == ViewMode.TOUR:
 		orbit_yaw -= rel.x * sens
 		orbit_pitch = clampf(orbit_pitch + rel.y * sens, -0.35, 1.15)
 		is_orbit_custom = true
+		tour_transition_t = 1.0
 		auto_tour = false
 		_update_auto_btn()
 	else:
@@ -1630,8 +1444,6 @@ func _physics_process(delta: float) -> void:
 	elapsed_time += delta
 	if absf(night_factor - target_night) > 0.002:
 		night_factor = move_toward(night_factor, target_night, delta * 0.55)
-		if time_slider:
-			time_slider.set_value_no_signal(night_factor)
 		_apply_lighting_state()
 
 	if boat_root:
@@ -1662,12 +1474,12 @@ func _physics_process(delta: float) -> void:
 
 	_sync_reflection_camera()
 
-	if stats_visible and stats_label:
+	if stats_visible and active_hud:
 		var fps := Engine.get_frames_per_second()
 		var tris := int(Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME))
 		var draws := int(Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME))
 		var vram := Performance.get_monitor(Performance.RENDER_VIDEO_MEM_USED) / (1024.0 * 1024.0)
-		stats_label.text = "FPS: %d | Tris: %d | Draws: %d | VRAM: %.1f MB | %s" % [fps, tris, draws, vram, "Cao" if high_quality else "Nhẹ"]
+		active_hud.set_stats_text("FPS: %d | Tris: %d | Draws: %d | VRAM: %.1f MB | %s | %.0f%%" % [fps, tris, draws, vram, "Cao" if high_quality else "Nhẹ", render_scale * 100.0])
 
 
 func _update_tour_camera(delta: float) -> void:
@@ -1804,8 +1616,6 @@ func _step_verify_shots(delta: float) -> void:
 			night_factor = float(shot["night"])
 			target_night = night_factor
 			_apply_lighting_state()
-			if time_slider:
-				time_slider.set_value_no_signal(night_factor)
 			_sync_reflection_camera(true)
 		else:
 			var pa: Array = shot["pos"]

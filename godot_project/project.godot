@@ -12,11 +12,17 @@ config_version=5
 
 config/name="Co Tran Huy Chau"
 config/description="Huizhou/Wunvzhou-inspired 3D Ancient Water Town Map (Sunset & Blue-Hour)"
-config/version="2.0.0"
+config/version="2.1.0"
 run/main_scene="res://scenes/main.tscn"
 config/features=PackedStringArray("4.8", "GL Compatibility")
 config/icon="res://assets/icons/icon.png"
 config/quit_on_go_back=false
+boot_splash/show_image=true
+boot_splash/image="res://assets/icons/splash_logo.png"
+boot_splash/bg_color=Color(0.078, 0.086, 0.141, 1)
+boot_splash/fullsize=false
+boot_splash/use_filter=true
+boot_splash/minimum_display_time=600
 
 [display]
 
