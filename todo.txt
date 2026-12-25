@@ -48,4 +48,11 @@
   - Android: giữ nguyên toàn bộ bảo mật CI (`contents: read`, commit-SHA pinning, `persist-credentials: false`, `umask 077`, từ chối partial secret / debug release tag `v*`, `apksigner verify --print-certs`, `if: always()` cleanup)
   - Mở rộng bước `--check-only` cho cả 7 script GDScript
 - [x] Đã cập nhật `binary_format/embed_pck=false` trong `godot_project/export_presets.cfg` để Windows `rcedit` chạy an toàn trên `CoTranHuyChau.exe` tách rời `CoTranHuyChau.pck`
-- [ ] Chờ hoàn tất kiểm thử trực quan 3 HUD & xác nhận bộ test hồi quy v2.1
+- [x] Hoàn tất kiểm thử trực quan 3 HUD, xác nhận bộ test hồi quy v2.1 (PASS WITH NOTES, 0 P0/P1/P2) & GitHub Actions run `51801133889` thành công trên Windows, Linux, Android
+
+## Đánh bóng v2.1.1 (P3 Polish)
+- [x] `theme_tokens.gd` + `hud_android.gd`: Thêm `ThemeTokens.style_hscrollbar()` (thanh cuộn ngang mảnh `5px` bo tròn đồng bộ Sakura/Dark) cho `preset_scroll` (cách hàng chip `3px`); thay chiều cao cố định `268`/`252px` của `bottom_sheet` bằng tính toán động ôm khít nội dung (`223px`, `pad_top = pad_bot = 12px` trên `420×780`, `960×440`, `659×736`, `1334×736`)
+- [x] `main.gd`: Xác nhận `_toggle_audio()` (dòng `1192`) đã gọi `_save_settings()` ngay khi tắt/bật âm (áp dụng cho cả nút HUD lẫn phím `M`)
+- [x] `godot_project/assets/icons/app_windows.ico`: Vá `wPlanes` từ `0` → `1` trên toàn bộ 7 khung (`16/24/32/48/64/128/256px`, `wBitCount=32`), bảo toàn nguyên vẹn byte-for-byte SHA-256 của cả 7 PNG payload
+- [x] Kiểm tra `godot --headless --path godot_project --check-only --script` đạt `7/7` file `.gd`
+- [x] Kiểm tra trực quan lại Android dọc `420×780`, ngang `960×440`, `Bottom Sheet` thanh cuộn hồng `5px`, Linux Dark Popover (`@visual-qa` PASS WITH NOTES), nâng cấp CI lên Node.js 24 & bổ sung bản vá PE32+ `RT_GROUP_ICON` sau `rcedit` cho `CoTranHuyChau.exe`

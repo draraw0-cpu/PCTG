@@ -31,6 +31,8 @@ var tour_box: StyleBoxFlat
 
 var bottom_sheet: PanelContainer
 var sheet_box: StyleBoxFlat
+var sheet_vbox: VBoxContainer
+var preset_scroll: ScrollContainer
 var sheet_title: Label
 var sheet_labels: Array[Label] = []
 var sheet_divs: Array[ColorRect] = []
@@ -224,6 +226,7 @@ func build(p_host: Node, p_root: Control, p_profile: OsProfile, presets: Array) 
 
 	var bs_v := VBoxContainer.new()
 	bs_v.add_theme_constant_override("separation", 8)
+	sheet_vbox = bs_v
 	bottom_sheet.add_child(bs_v)
 
 	# Sheet header
@@ -244,13 +247,17 @@ func build(p_host: Node, p_root: Control, p_profile: OsProfile, presets: Array) 
 	bs_v.add_child(sh_row)
 
 	# Horizontal scrollable preset cards
-	var psc := ScrollContainer.new()
-	psc.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	psc.custom_minimum_size = Vector2(0, 44)
-	bs_v.add_child(psc)
+	preset_scroll = ScrollContainer.new()
+	preset_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+	preset_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	preset_scroll.custom_minimum_size = Vector2(0, 44)
+	bs_v.add_child(preset_scroll)
+	var pm := MarginContainer.new()
+	pm.add_theme_constant_override("margin_bottom", 3)
+	preset_scroll.add_child(pm)
 	var pr := HBoxContainer.new()
 	pr.add_theme_constant_override("separation", 8)
-	psc.add_child(pr)
+	pm.add_child(pr)
 	for i in range(presets.size()):
 		var pname := str((presets[i] as Dictionary).get("name", "Preset " + str(i + 1)))
 		var pe := _reg(ThemeTokens.make_btn(pname, 12, 14, 8, 18))
@@ -376,6 +383,7 @@ func apply_theme(theme_id: int) -> void:
 	for d in sheet_divs:
 		d.color = p["hairline"]
 	ThemeTokens.style_slider(sheet_time_sl, p)
+	ThemeTokens.style_hscrollbar(preset_scroll, p)
 	if joystick:
 		joystick.apply_colors(p["joy_fill"], p["joy_line"], p["joy_inner"], p["joy_knob"], p["joy_edge"])
 	for e in all_btns:
@@ -424,10 +432,14 @@ func apply_safe_area(insets: Vector4, vs: Vector2) -> void:
 	var avail_w := maxf(280.0, vs.x - l - r)
 	var sheet_w := minf(avail_w, 720.0) if vs.x > 760.0 else avail_w
 	var cx_off := (l - r) * 0.5
+	var content_h := 224.0
+	if sheet_vbox and sheet_box:
+		content_h = sheet_vbox.get_combined_minimum_size().y + sheet_box.content_margin_top + sheet_box.content_margin_bottom
+	var sheet_h := minf(maxf(180.0, vs.y - t - b - 12.0), content_h)
 	bottom_sheet.offset_left = cx_off - sheet_w * 0.5
 	bottom_sheet.offset_right = cx_off + sheet_w * 0.5
 	bottom_sheet.offset_bottom = -b
-	bottom_sheet.offset_top = -(b + (268.0 if portrait else 252.0))
+	bottom_sheet.offset_top = -(b + sheet_h)
 
 
 func sync_state(st: Dictionary) -> void:

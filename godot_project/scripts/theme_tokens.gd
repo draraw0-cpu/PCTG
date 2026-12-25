@@ -192,6 +192,33 @@ static func style_scrollbar(sc: ScrollContainer, p: Dictionary) -> void:
 	vb.add_theme_stylebox_override("grabber_pressed", grab_h)
 
 
+static func style_hscrollbar(sc: ScrollContainer, p: Dictionary) -> void:
+	if sc == null:
+		return
+	var hb := sc.get_h_scroll_bar()
+	if hb == null:
+		return
+	hb.focus_mode = Control.FOCUS_NONE
+	hb.custom_minimum_size.y = 5
+	var track := StyleBoxFlat.new()
+	track.bg_color = p["track"]
+	track.set_corner_radius_all(3)
+	track.content_margin_top = 1
+	track.content_margin_bottom = 1
+	var ac: Color = p["accent"]
+	var grab := StyleBoxFlat.new()
+	grab.bg_color = Color(ac.r, ac.g, ac.b, 0.48)
+	grab.set_corner_radius_all(3)
+	var grab_h := StyleBoxFlat.new()
+	grab_h.bg_color = Color(ac.r, ac.g, ac.b, 0.78)
+	grab_h.set_corner_radius_all(3)
+	hb.add_theme_stylebox_override("scroll", track)
+	hb.add_theme_stylebox_override("scroll_focus", track)
+	hb.add_theme_stylebox_override("grabber", grab)
+	hb.add_theme_stylebox_override("grabber_highlight", grab_h)
+	hb.add_theme_stylebox_override("grabber_pressed", grab_h)
+
+
 static func make_logo_rect(sz: int) -> PanelContainer:
 	var pad := 3
 	var inner := maxi(14, sz - pad * 2)

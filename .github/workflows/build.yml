@@ -34,19 +34,19 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
       - name: Setup Java 17 (for Android APK signing)
-        uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: "17"
 
       - name: Cache Godot 4.8 editor & export templates
         id: cache-godot
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ${{ runner.temp }}/godot
@@ -219,6 +219,248 @@ jobs:
             wineserver -w || true
           fi
 
+          # Work around two upstream electron/rcedit v2.0.0 PE bugs (src/rescle.cc):
+          #   1. OnEnumResourceLanguage casts LPCWSTR lpszName to UINT, leaving Godot's
+          #      string-named RT_GROUP_ICON 'GODOT_ICON' (stale 6-entry metadata, off-by-one
+          #      RT_ICON 1..6) ahead of rcedit's new integer ID 0 group icon.
+          #   2. GRPICONENTRY splits 32-bit dwBytesInRes into WORD bytesInRes2 + WORD
+          #      reserved2=0, truncating >=65536 B PNG frames (e.g. 256x256) to 16 bits.
+          python3 - "${EXE_PATH}" <<'PY'
+          import os
+          import struct
+          import sys
+          import tempfile
+
+          exe_path = sys.argv[1]
+          RT_ICON, RT_GROUP_ICON, RT_VERSION = 3, 14, 16
+          PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
+          EXPECTED_DIMS = {(16, 16), (24, 24), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)}
+
+          def parse_pe(buf):
+              if len(buf) < 0x40 or buf[:2] != b"MZ":
+                  raise RuntimeError("Missing MZ header")
+              if buf[-4:] == b"GDPC":
+                  raise RuntimeError("Unexpected trailing GDPC magic (embedded PCK)")
+              e_lfanew = struct.unpack_from("<I", buf, 0x3C)[0]
+              if e_lfanew + 24 > len(buf) or buf[e_lfanew:e_lfanew + 4] != b"PE\x00\x00":
+                  raise RuntimeError("Invalid PE signature")
+              num_sec = struct.unpack_from("<H", buf, e_lfanew + 6)[0]
+              opt_size = struct.unpack_from("<H", buf, e_lfanew + 20)[0]
+              opt_off = e_lfanew + 24
+              if opt_off + opt_size > len(buf) or opt_size < 96:
+                  raise RuntimeError("Invalid PE optional header")
+              opt_magic = struct.unpack_from("<H", buf, opt_off)[0]
+              if opt_magic == 0x10B:
+                  dd_off = opt_off + 96
+              elif opt_magic == 0x20B:
+                  dd_off = opt_off + 112
+              else:
+                  raise RuntimeError(f"Unsupported PE optional magic: {opt_magic:#x}")
+              if dd_off + 24 > opt_off + opt_size:
+                  raise RuntimeError("PE data directory truncated")
+              rsrc_rva, rsrc_size = struct.unpack_from("<II", buf, dd_off + 16)
+              if rsrc_rva == 0 or rsrc_size == 0:
+                  raise RuntimeError("Missing PE resource directory")
+              sec_off = opt_off + opt_size
+              sections = []
+              for i in range(num_sec):
+                  so = sec_off + i * 40
+                  if so + 40 > len(buf):
+                      raise RuntimeError("PE section table truncated")
+                  vsize, vaddr, rawsize, rawptr = struct.unpack_from("<IIII", buf, so + 8)
+                  sections.append((vaddr, vsize, rawptr, rawsize))
+
+              def rva_to_off(rva, size=0):
+                  for vaddr, vsize, rawptr, rawsize in sections:
+                      span = min(max(vsize, rawsize), rawsize) if rawsize else 0
+                      if vaddr <= rva and rva + size <= vaddr + span:
+                          off = rawptr + (rva - vaddr)
+                          if off + size <= len(buf):
+                              return off
+                  raise RuntimeError(f"Unmapped/out-of-bounds PE RVA {rva:#x} (size={size})")
+
+              rsrc_base = rva_to_off(rsrc_rva, min(rsrc_size, 16))
+              resources = []
+
+              def walk(rel_off, path=(), depth=0):
+                  if depth > 4:
+                      raise RuntimeError("PE resource directory nested too deeply")
+                  d_off = rsrc_base + rel_off
+                  if d_off + 16 > len(buf):
+                      raise RuntimeError("PE resource directory truncated")
+                  n_named, n_id = struct.unpack_from("<HH", buf, d_off + 12)
+                  for i in range(n_named + n_id):
+                      eo = d_off + 16 + i * 8
+                      if eo + 8 > len(buf):
+                          raise RuntimeError("PE resource entry truncated")
+                      name_or_id, off_data = struct.unpack_from("<II", buf, eo)
+                      if name_or_id & 0x80000000:
+                          s_off = rsrc_base + (name_or_id & 0x7FFFFFFF)
+                          if s_off + 2 > len(buf):
+                              raise RuntimeError("PE resource string truncated")
+                          slen = struct.unpack_from("<H", buf, s_off)[0]
+                          s_end = s_off + 2 + slen * 2
+                          if s_end > len(buf):
+                              raise RuntimeError("PE resource string payload truncated")
+                          key = buf[s_off + 2:s_end].decode("utf-16le", "strict")
+                      else:
+                          key = name_or_id
+                      if off_data & 0x80000000:
+                          walk(off_data & 0x7FFFFFFF, path + (key,), depth + 1)
+                      else:
+                          de_off = rsrc_base + off_data
+                          if de_off + 16 > len(buf):
+                              raise RuntimeError("PE resource data entry truncated")
+                          data_rva, data_sz, cp, rsv = struct.unpack_from("<IIII", buf, de_off)
+                          data_off = rva_to_off(data_rva, data_sz)
+                          resources.append((path + (key,), de_off, data_rva, data_off, data_sz, cp, rsv))
+
+              walk(0)
+              return opt_off + 64, resources
+
+          def read_png_dims(blob, label):
+              if len(blob) < 24 or blob[:8] != PNG_MAGIC or blob[12:16] != b"IHDR":
+                  raise RuntimeError(f"{label} is not a valid PNG with IHDR")
+              pw, ph = struct.unpack_from(">II", blob, 16)
+              if not (1 <= pw <= 256 and 1 <= ph <= 256):
+                  raise RuntimeError(f"{label} unexpected PNG dims: {pw}x{ph}")
+              return pw, ph
+
+          def pe_checksum(buf, csum_off):
+              total = 0
+              limit = len(buf)
+              for i in range(0, limit - (limit % 2), 2):
+                  if i == csum_off or i == csum_off + 2:
+                      continue
+                  total += buf[i] | (buf[i + 1] << 8)
+                  total = (total & 0xFFFFFFFF) + (total >> 32)
+              if limit % 2:
+                  total += buf[-1]
+                  total = (total & 0xFFFFFFFF) + (total >> 32)
+              while total >> 16:
+                  total = (total & 0xFFFF) + (total >> 16)
+              return (total + limit) & 0xFFFFFFFF
+
+          with open(exe_path, "rb") as f:
+              orig_bytes = f.read()
+          orig_mode = os.stat(exe_path).st_mode & 0o777
+          buf = bytearray(orig_bytes)
+
+          csum_off, resources = parse_pe(buf)
+          icons = {}
+          groups = {}
+          has_version = False
+          for path, de_off, data_rva, data_off, data_sz, cp, rsv in resources:
+              if len(path) != 3:
+                  continue
+              rtype, rname, rlang = path
+              if rtype == RT_ICON:
+                  blob = bytes(buf[data_off:data_off + data_sz])
+                  pw, ph = read_png_dims(blob, f"RT_ICON id={rname} lang={rlang}")
+                  icons[(rlang, rname)] = (data_rva, data_sz, pw, ph)
+              elif rtype == RT_GROUP_ICON:
+                  groups[(rlang, rname)] = (de_off, data_rva, data_off, data_sz, cp, rsv)
+              elif rtype == RT_VERSION:
+                  has_version = True
+
+          if not has_version:
+              raise RuntimeError("Missing RT_VERSION resource after rcedit")
+          godot_keys = [k for k in groups if k[1] == "GODOT_ICON"]
+          if len(godot_keys) != 1:
+              raise RuntimeError(f"Expected exactly 1 GODOT_ICON RT_GROUP_ICON, found: {godot_keys}")
+          g_lang = godot_keys[0][0]
+          if (g_lang, 0) not in groups:
+              raise RuntimeError(f"Expected rcedit RT_GROUP_ICON id=0 lang={g_lang}, found: {sorted(groups, key=str)}")
+
+          src_de_off, src_rva, src_off, src_sz, _, _ = groups[(g_lang, 0)]
+          if src_sz < 6:
+              raise RuntimeError(f"RT_GROUP_ICON id=0 too small: {src_sz}")
+          grp_rsv, grp_type, grp_count = struct.unpack_from("<HHH", buf, src_off)
+          if grp_rsv != 0 or grp_type != 1 or src_sz != 6 + grp_count * 14:
+              raise RuntimeError(f"Malformed RT_GROUP_ICON id=0 header: rsv={grp_rsv} type={grp_type} count={grp_count} sz={src_sz}")
+
+          seen_dims = set()
+          for i in range(grp_count):
+              eo = src_off + 6 + i * 14
+              _, _, color_count, reserved, _, _, _, nid = struct.unpack_from("<BBBBHHIH", buf, eo)
+              if (g_lang, nid) not in icons:
+                  raise RuntimeError(f"RT_GROUP_ICON id=0 entry[{i}] references missing RT_ICON id={nid} lang={g_lang}")
+              _, icon_sz, pw, ph = icons[(g_lang, nid)]
+              bw = 0 if pw == 256 else pw
+              bh = 0 if ph == 256 else ph
+              struct.pack_into("<BBBBHHIH", buf, eo, bw, bh, color_count, reserved, 1, 32, icon_sz, nid)
+              seen_dims.add((pw, ph))
+
+          if seen_dims != EXPECTED_DIMS:
+              raise RuntimeError(f"Unexpected icon dimensions after patch: {sorted(seen_dims)}")
+
+          # Repoint GODOT_ICON IMAGE_RESOURCE_DATA_ENTRY to the corrected id=0 group data.
+          godot_de_off = groups[(g_lang, "GODOT_ICON")][0]
+          struct.pack_into("<II", buf, godot_de_off, src_rva, src_sz)
+
+          # Recompute PE optional header checksum only if the original EXE carried a non-zero one.
+          if struct.unpack_from("<I", orig_bytes, csum_off)[0] != 0:
+              struct.pack_into("<I", buf, csum_off, pe_checksum(buf, csum_off))
+
+          # Atomic replace preserving file mode.
+          exe_dir = os.path.dirname(os.path.abspath(exe_path))
+          fd, tmp_path = tempfile.mkstemp(prefix=".pctg_pe_", dir=exe_dir)
+          try:
+              with os.fdopen(fd, "wb") as tf:
+                  tf.write(buf)
+              os.chmod(tmp_path, orig_mode)
+              os.replace(tmp_path, exe_path)
+          except Exception:
+              if os.path.exists(tmp_path):
+                  os.unlink(tmp_path)
+              raise
+
+          # Re-parse freshly written EXE from disk and strictly verify GODOT_ICON & id=0.
+          with open(exe_path, "rb") as f:
+              verify_bytes = f.read()
+          v_csum_off, v_res = parse_pe(verify_bytes)
+          v_icons = {}
+          v_groups = {}
+          v_has_ver = False
+          for path, de_off, data_rva, data_off, data_sz, cp, rsv in v_res:
+              if len(path) != 3:
+                  continue
+              rtype, rname, rlang = path
+              if rtype == RT_ICON:
+                  blob = verify_bytes[data_off:data_off + data_sz]
+                  pw, ph = read_png_dims(blob, f"verify RT_ICON id={rname}")
+                  v_icons[(rlang, rname)] = (data_sz, pw, ph)
+              elif rtype == RT_GROUP_ICON:
+                  v_groups[(rlang, rname)] = (data_rva, data_off, data_sz)
+              elif rtype == RT_VERSION:
+                  v_has_ver = True
+
+          assert v_has_ver, "RT_VERSION vanished after patch"
+          v_godot = v_groups[(g_lang, "GODOT_ICON")]
+          v_id0 = v_groups[(g_lang, 0)]
+          assert v_godot == v_id0, f"GODOT_ICON {v_godot} != id=0 {v_id0}"
+          _, g_off, g_sz = v_godot
+          rsv, gtype, cnt = struct.unpack_from("<HHH", verify_bytes, g_off)
+          assert rsv == 0 and gtype == 1 and cnt == 7 and g_sz == 6 + cnt * 14
+          verified_dims = set()
+          print(f"Verified GODOT_ICON (rva={v_godot[0]:#x}, sz={g_sz}, lang={g_lang}, {cnt} entries):")
+          for i in range(cnt):
+              eo = g_off + 6 + i * 14
+              bw, bh, _, _, planes, bpp, bsz, nid = struct.unpack_from("<BBBBHHIH", verify_bytes, eo)
+              icon_sz, pw, ph = v_icons[(g_lang, nid)]
+              assert planes == 1, f"entry[{i}] wPlanes={planes}"
+              assert bpp == 32, f"entry[{i}] wBitCount={bpp}"
+              assert bsz == icon_sz, f"entry[{i}] dwBytesInRes={bsz} != RT_ICON size={icon_sz}"
+              assert bw == (0 if pw == 256 else pw) and bh == (0 if ph == 256 else ph), f"entry[{i}] dims mismatch"
+              verified_dims.add((pw, ph))
+              print(f"  [{i}] {pw}x{ph} planes={planes} bpp={bpp} dwBytesInRes={bsz} -> RT_ICON id={nid}")
+          assert verified_dims == EXPECTED_DIMS, f"Missing icon dims: {sorted(verified_dims)}"
+          v_csum = struct.unpack_from("<I", verify_bytes, v_csum_off)[0]
+          if v_csum != 0:
+              assert v_csum == pe_checksum(verify_bytes, v_csum_off), "PE checksum mismatch"
+          print("PE RT_GROUP_ICON patch + self-verification: OK")
+          PY
+
           # Sanity-check PE header ("MZ") and PCK magic ("GDPC")
           EXE_MAGIC="$(head -c 2 "${EXE_PATH}" | od -An -tx1 | tr -d ' \n')"
           PCK_MAGIC="$(head -c 4 "${PCK_PATH}" | od -An -tx1 | tr -d ' \n')"
@@ -297,21 +539,21 @@ jobs:
         run: ls -lh dist/
 
       - name: Upload Windows artifact
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: CoTranHuyChau-windows-x86_64
           path: dist/CoTranHuyChau-windows-x86_64.zip
           retention-days: 30
 
       - name: Upload Linux artifact
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: CoTranHuyChau-linux-x86_64
           path: dist/CoTranHuyChau-linux-x86_64.tar.gz
           retention-days: 30
 
       - name: Upload Android artifact
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: CoTranHuyChau-android-apk
           path: dist/CoTranHuyChau-android.apk
@@ -326,13 +568,13 @@ jobs:
       contents: write
     steps:
       - name: Download built artifacts
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: dist
           merge-multiple: true
 
       - name: Publish GitHub Release
-        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
+        uses: softprops/action-gh-release@4b16ca36ffa01f3b44351ceb81325d21f48602d5 # v3.1.1
         with:
           files: |
             dist/CoTranHuyChau-windows-x86_64.zip
