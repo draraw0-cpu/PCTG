@@ -531,7 +531,7 @@ jobs:
           fi
           "${APKSIGNER}" verify --print-certs dist/CoTranHuyChau-android.apk
 
-          # Verify APK metadata & AndroidManifest screenOrientation (must stay sensorLandscape=6, not fullUser=13)
+          # Verify APK metadata & AndroidManifest screenOrientation (must stay landscape: sensorLandscape=6 or userLandscape=11, not fullUser=13)
           AAPT2="$(find "${SDK_DIR}/build-tools" -maxdepth 2 -name aapt2 -type f | sort -V | tail -n 1)"
           if [ -z "${AAPT2}" ]; then
             echo "ERROR: aapt2 binary not found under ${SDK_DIR}/build-tools" >&2
@@ -546,7 +546,7 @@ jobs:
           EXPECTED_PKG = "com.drasahasraw.cotranhuychau"
           EXPECTED_VERSION_CODE = "220"
           EXPECTED_VERSION_NAME = "2.2.0"
-          EXPECTED_ORIENTATION = 6  # ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+          ALLOWED_ORIENTATIONS = {6, 11}  # sensorLandscape=6, userLandscape=11 (Godot 4.8 mapping for SCREEN_SENSOR_LANDSCAPE=4)
           ORIENT_NAMES = {
               0: "landscape",
               1: "portrait",
@@ -697,30 +697,34 @@ jobs:
           if not unique_targets:
               raise RuntimeError("No launcher or GodotApp activity found in AndroidManifest.xml")
 
+          verified_orientations = []
           for nm, node in unique_targets:
               raw_ori = node["attrs"].get("screenOrientation")
               if raw_ori is None:
-                  raise RuntimeError(f"Activity {nm} is missing android:screenOrientation (expected sensorLandscape=6)")
+                  raise RuntimeError(
+                      f"Activity {nm} is missing android:screenOrientation (expected sensorLandscape=6 or userLandscape=11)"
+                  )
               ori_val = parse_orient_val(raw_ori)
-              if ori_val != EXPECTED_ORIENTATION:
+              if ori_val not in ALLOWED_ORIENTATIONS:
                   raise RuntimeError(
                       f"Activity {nm} screenOrientation={ori_val} ({ORIENT_NAMES.get(ori_val, 'unknown')}), "
-                      f"expected {EXPECTED_ORIENTATION} (sensorLandscape)!"
+                      f"expected one of {sorted(ALLOWED_ORIENTATIONS)} (sensorLandscape/userLandscape)!"
                   )
+              verified_orientations.append(f"{ori_val} ({ORIENT_NAMES.get(ori_val, 'unknown')})")
 
           for n in act_nodes:
               raw_ori = n["attrs"].get("screenOrientation")
               if raw_ori is not None:
                   ori_val = parse_orient_val(raw_ori)
                   nm = norm_name(parse_str_val(n["attrs"].get("name", "")), EXPECTED_PKG)
-                  if ori_val == 13 or ("godot" in nm.lower() and ori_val != EXPECTED_ORIENTATION):
+                  if ori_val == 13 or ("godot" in nm.lower() and ori_val not in ALLOWED_ORIENTATIONS):
                       raise RuntimeError(
                           f"Disallowed screenOrientation={ori_val} ({ORIENT_NAMES.get(ori_val, 'unknown')}) on {nm}"
                       )
 
           print(
               f"AndroidManifest verified: package={EXPECTED_PKG} versionCode={EXPECTED_VERSION_CODE} "
-              f"versionName={EXPECTED_VERSION_NAME} screenOrientation={EXPECTED_ORIENTATION} (sensorLandscape)"
+              f"versionName={EXPECTED_VERSION_NAME} screenOrientation={', '.join(verified_orientations)}"
           )
           PY
 
