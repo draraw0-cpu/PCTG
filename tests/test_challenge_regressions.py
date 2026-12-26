@@ -9,8 +9,11 @@ Covers:
   5. Multi-touch (index=0 TouchJoystick drag-outside + index=1 look drag) release order
   6. v3.0 Crouch capsule resize (1.65 <-> 1.05) via hud_toggle_crouch()
   7. v3.0 Fast travel safety across all meta["zones"] (<=0.5m landing + no wall overlap)
-  8. v3.0 Hinged door collider open/walk-through (Door_Teahouse_L/R closed blocks, open clears)
+  8. v3.0 Hinged door collider open/walk-through (Door_Teahouse_L/R + v3.1 Door_SweetShop alcove entry & WalkDeck_wood)
   9. v3.0 Arch bridge elevation walk via physics move_and_slide (peak y > 0.45, not flat y=0)
+  10. v3.1 Solid props anti-clipping probe (100% of meta["solid_props"] block >=1 horizontal ray)
+  11. v3.1 Canal stone steps no-teleport probe (canal_step_0..4, 6 physics frames each)
+  12. v3.1 Perimeter rails/void leak probe, walkable deck floor coverage, and Tour-to-1P pier stay
 """
 
 from __future__ import annotations
@@ -34,6 +37,12 @@ var _door_done_ticks := 0
 var _bridge_ticks := 0
 var _bridge_peak_y := -99.0
 var _bridge_min_y := 99.0
+var _step_decks: Array = []
+var _step_idx := 0
+var _step_wait := 0
+var _step_start := Vector3.ZERO
+var _step_top_y := 0.0
+var _solid_props_checked := 0
 var _failures: Array[String] = []
 
 func _check(cond: bool, msg: String) -> void:
@@ -80,9 +89,11 @@ func _find_door(door_name: String) -> Dictionary:
 			return d
 	return {}
 
-func _ray_wall(from_p: Vector3, to_p: Vector3) -> Dictionary:
+func _ray_wall(from_p: Vector3, to_p: Vector3, exclude: Array[RID] = []) -> Dictionary:
 	var q := PhysicsRayQueryParameters3D.create(from_p, to_p)
 	q.collision_mask = 1
+	if not exclude.is_empty():
+		q.exclude = exclude
 	return root.get_world_3d().direct_space_state.intersect_ray(q)
 
 func _physics_process(_delta: float) -> bool:
@@ -174,6 +185,13 @@ func _physics_process(_delta: float) -> bool:
 		_main.call("_set_view_mode", 0)
 		_check(absf(player.global_position.x - 5.0) < 0.05 and absf(player.global_position.z - 5.0) < 0.05, "Tour-to-1P rejected safe street pos")
 
+		# 4b. v3.1 Tour-to-1P from boat pier must keep viewer on the pier (not dump back to Bến Đông)
+		_main.call("_set_view_mode", 2)
+		cam.global_position = Vector3(-2.8, 1.6, -27.2)
+		_main.call("_set_view_mode", 0)
+		_check(absf(player.global_position.x - (-2.8)) < 0.05 and absf(player.global_position.z - (-27.2)) < 0.05, "Tour-to-1P dumped pier viewer from (-2.8,1.6,-27.2) -> %s" % str(player.global_position))
+		_check(player.global_position.y >= 0.0 and player.global_position.y <= 0.25, "Tour-to-1P pier landing y out of range: %.3f" % player.global_position.y)
+
 		# 5. Multi-touch TouchJoystick (index=0) + Main look drag (index=1)
 		var joy: Control = _main.get("joystick")
 		var t0_down := InputEventScreenTouch.new()
@@ -262,13 +280,21 @@ func _physics_process(_delta: float) -> bool:
 			sq.exclude = [player.get_rid()]
 			var hits := space.intersect_shape(sq, 1)
 			_check(hits.is_empty(), "zone[%d] (%s) overlaps wall collider at %s" % [zidx, str(z.get("id", "")), str(player.global_position)])
+			var z_name := str(z.get("name", ""))
+			var z_short := str(z.get("short", ""))
+			if z_name != "":
+				_check(str(_main.get("current_preset_name")) == z_name, "zone[%d] preset_name out of sync: expected '%s', got '%s'" % [zidx, z_name, str(_main.get("current_preset_name"))])
+			if z_short != "":
+				_check(str(_main.get("current_caption")).find(z_short) != -1, "zone[%d] caption out of sync: expected '%s' in '%s'" % [zidx, z_short, str(_main.get("current_caption"))])
 
-		# 8a. v3.0 Hinged door collider check (closed blocks raycast across z=-19.8 into z=-22.6)
+		# 8a. v3.0/v3.1 Hinged door collider check (Teahouse L/R + SweetShop closed blocks)
 		var all_doors: Array = _main.get("doors")
 		_check(all_doors.size() == 6, "expected 6 hinged doors, got %d" % all_doors.size())
 		var dl := _find_door("Door_Teahouse_L")
 		var dr := _find_door("Door_Teahouse_R")
+		var ds := _find_door("Door_SweetShop")
 		_check(not dl.is_empty() and not dr.is_empty(), "missing Door_Teahouse_L or Door_Teahouse_R in main.doors")
+		_check(not ds.is_empty(), "missing Door_SweetShop in main.doors")
 		if not dl.is_empty() and not dr.is_empty():
 			var hit_l := _ray_wall(Vector3(0.35, 1.2, -18.6), Vector3(0.35, 1.2, -22.6))
 			var hit_r := _ray_wall(Vector3(1.25, 1.2, -18.6), Vector3(1.25, 1.2, -22.6))
@@ -276,6 +302,10 @@ func _physics_process(_delta: float) -> bool:
 			_check(not hit_r.is_empty() and hit_r.get("collider") == dr.get("body"), "closed Door_Teahouse_R failed to block raycast: %s" % str(hit_r))
 			_check(bool(_main.call("_toggle_door_by_name", "Door_Teahouse_L")), "failed to toggle Door_Teahouse_L")
 			_check(bool(_main.call("_toggle_door_by_name", "Door_Teahouse_R")), "failed to toggle Door_Teahouse_R")
+		if not ds.is_empty():
+			var hit_s := _ray_wall(Vector3(-3.6, 1.2, 3.77), Vector3(-5.8, 1.2, 3.77))
+			_check(not hit_s.is_empty() and hit_s.get("collider") == ds.get("body"), "closed Door_SweetShop failed to block raycast: %s" % str(hit_s))
+			_check(bool(_main.call("_toggle_door_by_name", "Door_SweetShop")), "failed to toggle Door_SweetShop")
 
 		_door_wait = 0
 		_door_done_ticks = 0
@@ -287,14 +317,16 @@ func _physics_process(_delta: float) -> bool:
 		_door_wait += 1
 		var dl := _find_door("Door_Teahouse_L")
 		var dr := _find_door("Door_Teahouse_R")
+		var ds := _find_door("Door_SweetShop")
 		var tw_l: Tween = dl.get("tween", null) as Tween
 		var tw_r: Tween = dr.get("tween", null) as Tween
-		var busy := (tw_l != null and tw_l.is_valid() and tw_l.is_running()) or (tw_r != null and tw_r.is_valid() and tw_r.is_running())
+		var tw_s: Tween = ds.get("tween", null) as Tween
+		var busy := (tw_l != null and tw_l.is_valid() and tw_l.is_running()) or (tw_r != null and tw_r.is_valid() and tw_r.is_running()) or (tw_s != null and tw_s.is_valid() and tw_s.is_running())
 		if not busy:
 			_door_done_ticks += 1
 		if _door_done_ticks < 3 and _door_wait < 140:
 			return false
-		_check(not busy, "teahouse door open tween did not finish within 140 physics ticks")
+		_check(not busy, "door open tween did not finish within 140 physics ticks")
 		var open_l := _ray_wall(Vector3(0.35, 1.2, -18.6), Vector3(0.35, 1.2, -22.6))
 		var open_c := _ray_wall(Vector3(0.80, 1.2, -18.6), Vector3(0.80, 1.2, -22.6))
 		var open_r := _ray_wall(Vector3(1.25, 1.2, -18.6), Vector3(1.25, 1.2, -22.6))
@@ -302,8 +334,95 @@ func _physics_process(_delta: float) -> bool:
 		_check(open_c.is_empty(), "open teahouse doorway blocked raycast at x=0.80: %s" % str(open_c))
 		_check(open_r.is_empty(), "open Door_Teahouse_R still blocked raycast at x=1.25: %s" % str(open_r))
 
-		# 9. Prepare v3.0 Arch bridge elevation walk (x=-2.4 -> 0.0 -> 2.4 at z=-15.8)
+		# 8c. v3.1 Door_SweetShop real entry + alcove WalkDeck_wood floor probe
 		var player: CharacterBody3D = _main.get("player")
+		var p_excl: Array[RID] = [player.get_rid()]
+		var sweet_entry := _ray_wall(Vector3(-3.6, 1.2, 3.77), Vector3(-5.8, 1.2, 3.77), p_excl)
+		_check(sweet_entry.is_empty(), "open Door_SweetShop blocked ray (-3.6,1.2,3.77)->(-5.8,1.2,3.77): %s" % str(sweet_entry))
+		var sweet_floor := _ray_wall(Vector3(-5.5, 1.0, 3.77), Vector3(-5.5, -0.5, 3.77), p_excl)
+		var sweet_col: Node = sweet_floor.get("collider", null) as Node
+		_check(not sweet_floor.is_empty() and sweet_col != null and sweet_col.name.begins_with("WalkDeck_wood"), "SweetShop alcove downward ray at (-5.5,1.0,3.77) did not hit WalkDeck_wood: %s" % str(sweet_floor))
+
+		# 10. v3.1 Solid props anti-clipping probe (all meta["solid_props"] block >=1 of 4 rays)
+		var meta_dict: Dictionary = _main.get("meta")
+		var solid_props: Array = meta_dict.get("solid_props", [])
+		_check(solid_props.size() >= 18, "expected >=18 meta[solid_props], got %d" % solid_props.size())
+		_solid_props_checked = solid_props.size()
+		var dirs: Array[Vector3] = [
+			Vector3(1.0, 0.0, 0.0),
+			Vector3(-1.0, 0.0, 0.0),
+			Vector3(0.0, 0.0, 1.0),
+			Vector3(0.0, 0.0, -1.0),
+		]
+		for sp_v in solid_props:
+			var sp: Dictionary = sp_v
+			var pname := str(sp.get("name", "?"))
+			var center := Vector3(float(sp.get("x", 0.0)), float(sp.get("y", 0.0)), float(sp.get("z", 0.0)))
+			var blocked := false
+			for d in dirs:
+				var h := _ray_wall(center + d * 1.8, center, p_excl)
+				if not h.is_empty():
+					var hpos: Vector3 = h["position"]
+					if hpos.distance_to(center) <= 1.35:
+						blocked = true
+						break
+			_check(blocked, "solid_prop '%s' at %s did not block any horizontal ray" % [pname, str(center)])
+
+		# 11. v3.1 Perimeter rail/void leak probe & walkable zone WalkDeck_* coverage
+		var map_shapes: Dictionary = meta_dict.get("map_shapes", {})
+		var walkways: Array = map_shapes.get("walkways", [])
+		for wv in walkways:
+			var w: Array = wv
+			if w.size() == 4:
+				_check(not (float(w[0]) >= 10.0 and float(w[3]) <= -20.0), "dead east_pond_walk still present in map_shapes.walkways: %s" % str(w))
+
+		var rail_rays: Array = [
+			{"name": "south_plaza_rail", "from": Vector3(4.0, 0.7, 21.6), "to": Vector3(4.0, 0.7, 23.6)},
+			{"name": "east_south_rail", "from": Vector3(7.8, 0.7, 18.8), "to": Vector3(9.8, 0.7, 18.8)},
+			{"name": "north_plaza_rail_e", "from": Vector3(7.8, 0.7, -21.55), "to": Vector3(9.8, 0.7, -21.55)},
+			{"name": "north_plaza_rail_w", "from": Vector3(-17.4, 0.7, -21.95), "to": Vector3(-19.4, 0.7, -21.95)},
+			{"name": "pond_east_rail", "from": Vector3(10.0, 0.7, -33.0), "to": Vector3(12.0, 0.7, -33.0)},
+			{"name": "west_backlot_wall_n", "from": Vector3(-11.55, 1.2, -20.8), "to": Vector3(-11.55, 1.2, -18.8)},
+			{"name": "west_wall_s_ext", "from": Vector3(-3.7, 1.2, 21.2), "to": Vector3(-5.7, 1.2, 21.2)},
+		]
+		for rr_v in rail_rays:
+			var rr: Dictionary = rr_v
+			var rhit := _ray_wall(rr["from"], rr["to"], p_excl)
+			_check(not rhit.is_empty(), "perimeter void leak: %s failed to block ray %s -> %s" % [str(rr["name"]), str(rr["from"]), str(rr["to"])])
+
+		var wy := float(meta_dict.get("water_y", -0.55))
+		var floor_probes: Array = [
+			{"name": "east_pier", "x": 4.4, "z": 18.0, "prefix": "WalkDeck_"},
+			{"name": "courtyard", "x": -10.4, "z": 10.6, "prefix": "WalkDeck_"},
+			{"name": "sweet_outside", "x": -3.55, "z": 3.77, "prefix": "WalkDeck_"},
+			{"name": "sweet_alcove", "x": -5.5, "z": 3.77, "prefix": "WalkDeck_wood"},
+			{"name": "arch_bridge_peak", "x": 0.0, "z": -15.8, "prefix": "WalkDeck_bridge"},
+			{"name": "flat_bridge", "x": 0.0, "z": -4.5, "prefix": "WalkDeck_bridge"},
+			{"name": "teahouse", "x": 0.8, "z": -21.6, "prefix": "WalkDeck_wood"},
+			{"name": "pond_boardwalk", "x": -1.2, "z": -25.15, "prefix": "WalkDeck_wood"},
+			{"name": "boat_pier", "x": -2.8, "z": -27.2, "prefix": "WalkDeck_wood"},
+			{"name": "east_terrace", "x": 6.6, "z": -21.5, "prefix": "WalkDeck_"},
+			{"name": "south_plaza", "x": 2.0, "z": 21.4, "prefix": "WalkDeck_"},
+			{"name": "north_plaza", "x": -9.0, "z": -21.95, "prefix": "WalkDeck_"},
+		]
+		for z_v in meta_dict.get("zones", []):
+			var zd: Dictionary = z_v
+			var zpos: Array = zd.get("pos", [])
+			if zpos.size() == 3:
+				floor_probes.append({"name": "zone_" + str(zd.get("id", "")), "x": float(zpos[0]), "z": float(zpos[2]), "prefix": "WalkDeck_"})
+		for fp_v in floor_probes:
+			var fp: Dictionary = fp_v
+			var px := float(fp["x"])
+			var pz := float(fp["z"])
+			var fhit := _ray_wall(Vector3(px, 1.5, pz), Vector3(px, wy, pz), p_excl)
+			var fcol: Node = fhit.get("collider", null) as Node
+			var ok_deck := (not fhit.is_empty()) and fcol != null and fcol.name.begins_with(str(fp["prefix"]))
+			_check(ok_deck, "walkable probe '%s' at (%.2f, %.2f) missed %s: %s" % [str(fp["name"]), px, pz, str(fp["prefix"]), str(fhit)])
+			if ok_deck:
+				var fy := (fhit["position"] as Vector3).y
+				_check(fy >= wy + 0.04, "walkable probe '%s' floor_y=%.3f too close to water_y=%.3f" % [str(fp["name"]), fy, wy])
+
+		# 9. Prepare v3.0 Arch bridge elevation walk (x=-2.4 -> 0.0 -> 2.4 at z=-15.8)
 		_main.call("_set_view_mode", 0)
 		_main.set("world_map_open", false)
 		_main.set("reader_open", false)
@@ -334,17 +453,75 @@ func _physics_process(_delta: float) -> bool:
 		_check(_bridge_peak_y > 0.45, "arch bridge deck appears flat (peak_y=%.3f <= 0.45)" % _bridge_peak_y)
 		_check(_bridge_min_y > -0.25, "player fell below bridge into canal (min_y=%.3f)" % _bridge_min_y)
 
-		if _failures.is_empty():
-			print("REGRESSION_PROBE_OK (bridge_peak_y=%.3f)" % _bridge_peak_y)
-		_main.queue_free()
-		_main = null
-		_stage = 3
+		# 12. Prepare v3.1 Canal stone steps no-teleport probe (canal_step_0..4)
+		_step_decks.clear()
+		var decks: Array = _main.get("meta").get("walk_decks", [])
+		for si in range(5):
+			var wanted := "canal_step_%d" % si
+			var found := false
+			for dv in decks:
+				var dd: Dictionary = dv
+				if str(dd.get("tag", "")) == wanted:
+					_step_decks.append(dd)
+					found = true
+					break
+			_check(found, "missing walk_deck '%s' in town_meta.json" % wanted)
+		_step_idx = 0
+		_step_wait = 0
+		if _step_decks.size() == 5:
+			var first_d: Dictionary = _step_decks[0]
+			var fc: Array = first_d["c"]
+			var fs: Array = first_d["s"]
+			_step_top_y = float(fc[1]) + float(fs[1]) * 0.5
+			_step_start = Vector3(float(fc[0]), _step_top_y + 0.05, float(fc[2]))
+			_main.set("joy_vec", Vector2.ZERO)
+			player.velocity = Vector3.ZERO
+			player.global_position = _step_start
+			_stage = 3
+		else:
+			if _failures.is_empty():
+				print("REGRESSION_PROBE_OK (bridge_peak_y=%.3f, solid_props=%d)" % [_bridge_peak_y, _solid_props_checked])
+			_main.queue_free()
+			_main = null
+			_stage = 4
 		return false
 
 	if _stage == 3:
+		var player: CharacterBody3D = _main.get("player")
+		_step_wait += 1
+		if _step_wait < 6:
+			return false
+		var wy := float(_main.get("meta").get("water_y", -0.55))
+		var cur_p := player.global_position
+		var dist := cur_p.distance_to(_step_start)
+		_check(dist < 0.70, "canal_step_%d teleported/displaced player %.3fm (%s -> %s)" % [_step_idx, dist, str(_step_start), str(cur_p)])
+		_check(absf(cur_p.z - 2.0) < 0.30, "canal_step_%d drifted off z=2.0: %s" % [_step_idx, str(cur_p)])
+		_check(cur_p.y >= wy + 0.04 and cur_p.y <= _step_top_y + 0.25, "canal_step_%d y=%.3f out of step range [%.3f, %.3f]" % [_step_idx, cur_p.y, wy + 0.04, _step_top_y + 0.25])
+
+		_step_idx += 1
+		if _step_idx < _step_decks.size():
+			var next_d: Dictionary = _step_decks[_step_idx]
+			var nc: Array = next_d["c"]
+			var ns: Array = next_d["s"]
+			_step_top_y = float(nc[1]) + float(ns[1]) * 0.5
+			_step_start = Vector3(float(nc[0]), _step_top_y + 0.05, float(nc[2]))
+			_step_wait = 0
+			_main.set("joy_vec", Vector2.ZERO)
+			player.velocity = Vector3.ZERO
+			player.global_position = _step_start
+			return false
+
+		if _failures.is_empty():
+			print("REGRESSION_PROBE_OK (bridge_peak_y=%.3f, solid_props=%d, canal_steps=%d)" % [_bridge_peak_y, _solid_props_checked, _step_decks.size()])
+		_main.queue_free()
+		_main = null
 		_stage = 4
 		return false
-	if _stage >= 4:
+
+	if _stage == 4:
+		_stage = 5
+		return false
+	if _stage >= 5:
 		quit(0 if _failures.is_empty() else 10)
 		return true
 	return false
@@ -401,7 +578,7 @@ def main() -> int:
             print(f"FAIL: regression probe rc={proc.returncode}\n{proc.stdout}")
             return 1
 
-        print("PASS: All PCTG v3.0 boundary, security, quality-tier, 3P/1P collision, multi-touch, crouch, fast-travel, door, and arch-bridge regressions passed.")
+        print("PASS: All PCTG v3.1 boundary, security, quality-tier, 3P/1P collision, multi-touch, crouch, fast-travel, door/SweetShop, arch-bridge, solid-props, canal-steps, perimeter, and pier-stay regressions passed.")
         return 0
     finally:
         shutil.rmtree(base, ignore_errors=True)

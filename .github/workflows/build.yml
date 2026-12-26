@@ -21,7 +21,7 @@ env:
   RCEDIT_VERSION: "v2.0.0"
   RCEDIT_URL: "https://github.com/electron/rcedit/releases/download/v2.0.0/rcedit-x64.exe"
   RCEDIT_SHA256: "3e7801db1a5edbec91b49a24a094aad776cb4515488ea5a4ca2289c400eade2a"
-  APP_VERSION_WIN: "3.0.0.0"
+  APP_VERSION_WIN: "3.1.0.0"
   PROJECT_DIR: "godot_project"
 
 jobs:
@@ -546,8 +546,8 @@ jobs:
 
           aapt2_bin, apk_path = sys.argv[1], sys.argv[2]
           EXPECTED_PKG = "com.drasahasraw.cotranhuychau"
-          EXPECTED_VERSION_CODE = "300"
-          EXPECTED_VERSION_NAME = "3.0.0"
+          EXPECTED_VERSION_CODE = "310"
+          EXPECTED_VERSION_NAME = "3.1.0"
           ALLOWED_ORIENTATIONS = {6, 11}  # sensorLandscape=6, userLandscape=11 (Godot 4.8 mapping for SCREEN_SENSOR_LANDSCAPE=4)
           ORIENT_NAMES = {
               0: "landscape",

@@ -76,4 +76,21 @@
 - [x] `godot_project/scripts/hud_{windows,linux,android}.gd`, `theme_tokens.gd`: `MinimapWidget`, World Map Fast Travel, crosshair động, context interact prompt, reader card, fade overlay, cập nhật brand `v3.0`
 - [x] `tests/test_challenge_regressions.py`: giữ nguyên 5 kiểm tra hồi quy cũ + bổ sung 4 probe v3.0 (độ cao cầu vòm parabol, va chạm cửa mở/đóng, dịch chuyển nhanh an toàn toàn bộ zone, thu/khôi phục capsule khi ngồi cúi)
 - [x] Cập nhật `README.md` & `todo.txt` cho v3.0
-- [ ] Kiểm thử tổng thể QA v3.0 (`v3-qa`) & chạy GitHub Actions v3.0.0
+- [x] Kiểm thử tổng thể QA v3.0 (`v3-qa` PASS 8/8, `verify_pctg.py` 5/5, `test_challenge_regressions.py` PASS) & chạy GitHub Actions v3.0.0 (run `51873700608` xanh trong 1m37s)
+
+## Bản sửa lỗi & nâng cấp v3.1 (Anti-Clipping, SweetShop Alcove, Perimeter Closure, Smart Tour->1P & Lantern Polish)
+- [x] `scripts/build_huizhou_town.py` (`70,754` tris, `33` `walk_decks`, `134` `colliders`, `26` `solid_props`):
+  - Cắt gọn `court_north` (`x=[-18.15, -6.25]`), mở hốc trà `甜颜蜜屿` (`sweet_alcove_floor` `WalkDeck_wood`, quầy gỗ + 2 bình trà + khung đá) & cắt gọn `west_wall_mid2` khớp cổng bến sen
+  - Bổ sung va chạm đầy đủ cho toàn bộ vật thể rắn (bồn cây đông/tây, ghế đá, thùng rác, 11 trụ đá, 16 cột hiên, bảng thực đơn gỗ, 4 cây, chum men, ghế gỗ, bảng phấn, tường lan can gác, 3 trụ gác, rào cầu thang, tường ngói tiền cảnh sân hồng) & xuất `META["solid_props"]` (`26` mục)
+  - Căn đều `canal_step_0..4` (`y_top=-0.06..-0.46`, `WATER_Y=-0.55`) kèm `canal_step_edge`
+  - Bổ sung lan can đá có va chạm (`south_plaza_rail`, `east_south_rail`, `north_plaza_rail_e/w`, `pond_east_rail`), `west_wall_s_ext`, `west_backlot_wall_n` & loại bỏ `east_pond_walk` thừa trong `map_shapes["walkways"]`
+  - Hạ `board_east_tea` xuống tầm mắt (`1.35m`) kèm bảng gỗ đứng; đồng bộ tọa độ đèn lồng cửa `甜颜蜜屿`/`Bến Sen` & góc quay ghế ngồi
+- [x] `godot_project/scripts/main.gd` (static checks OK, `v3.1`):
+  - Sửa ngưỡng `_rescue_from_water()` để đứng trên `canal_step_0..4` không bị dịch chuyển về `Bến Đông`
+  - Nâng cấp `Tour → 1P/3P` dùng `_probe_walk_floor_and_clearance()` giữ người ở nguyên trên `WalkDeck_*` hợp lệ (kể cả bến ao sen `(-2.8, -27.2)`), vẫn chặn vị trí xấu/kênh/ao/trên cao
+  - Thay `SphereMesh` đè lên đèn lồng bằng lõi sáng additive mờ (`r=0.06`, ẩn khi tắt)
+  - Bổ sung `_sync_zone_caption()`, định tuyến `_stand_up()`/`_exit_boat()` qua `_resolve_safe_walk_pos()`, đảm bảo khôi phục `player_col.disabled = false`
+- [x] Nâng phiên bản `3.0.0` → `3.1.0` (`versionCode=310`, `3.1.0.0`) trong `project.godot`, `export_presets.cfg`, và `.github/workflows/build.yml` (giữ nguyên `8/8` SHA-pinned Node 24 actions, PE `RT_GROUP_ICON` patcher, `aapt2` `ALLOWED_ORIENTATIONS={6,11}`, `embed_pck=false`, loại trừ `app_windows.ico`, `persist-credentials: false`, `umask 077`, `if: always()` cleanup)
+- [x] Mở rộng `tests/test_challenge_regressions.py` thêm 4 probe v3.1 (100% `meta["solid_props"]` chặn tia ngang, `Door_SweetShop` đóng chặn / mở thông + sàn `WalkDeck_wood`, bậc đá `canal_step_0..4` không giật dịch chuyển qua 6 frame vật lý, ranh giới/lỗ hổng void + độ phủ `WalkDeck_*` + `Tour → 1P` giữ vị trí bến ao sen) & đồng bộ caption khu vực
+- [x] Cập nhật `README.md` & `todo.txt` cho v3.1.0
+- [ ] Kiểm thử QA v3.1.0 (`fix-qa`) & chạy GitHub Actions v3.1.0

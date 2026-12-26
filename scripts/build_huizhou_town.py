@@ -625,6 +625,7 @@ META = {
     "spawn_yaw_deg": 22.0,
     "walk_decks": [],
     "colliders": [],
+    "solid_props": [],
     "doors": [],
     "interactables": [],
     "zones": [],
@@ -651,6 +652,33 @@ def add_collider(cx, cy, cz, sx, sy, sz, tag="", rot_z=0.0):
     if abs(rot_z) > 1e-4:
         rec["rz"] = round(rot_z, 5)
     META["colliders"].append(rec)
+
+
+def add_solid_prop(name, x, y, z):
+    META["solid_props"].append({"name": name, "x": round(x, 3), "y": round(y, 3), "z": round(z, 3)})
+
+
+def add_stone_balustrade(x0, z0, x1, z1, height=0.92, tag="", emit_collider=True):
+    """Carved Huizhou stone balustrade with plinth, posts, lotus finials, and top rail."""
+    dx, dz = x1 - x0, z1 - z0
+    length = math.hypot(dx, dz)
+    if length < 0.1:
+        return
+    cx, cz = (x0 + x1) * 0.5, (z0 + z1) * 0.5
+    along_x = abs(dx) >= abs(dz)
+    sx, sz = (length, 0.24) if along_x else (0.24, length)
+    B["stone"].add_box(cx, 0.12, cz, sx + (0.06 if along_x else 0.04), 0.24, sz + (0.04 if along_x else 0.06))
+    B["stone_carved"].add_box(cx, height - 0.06, cz, sx + (0.08 if along_x else 0.06), 0.12, sz + (0.06 if along_x else 0.08))
+    B["stone_carved"].add_box(cx, 0.50, cz, sx * (0.98 if along_x else 0.55), 0.44, sz * (0.55 if along_x else 0.98))
+    n_posts = max(2, int(round(length / 1.8)) + 1)
+    for pi in range(n_posts):
+        t = pi / max(1, n_posts - 1)
+        px, pz = x0 + dx * t, z0 + dz * t
+        B["stone_carved"].add_box(px, height * 0.5, pz, 0.24, height, 0.24)
+        B["props_detail"].add_lathe(px, height, pz, [(0.11, 0.0), (0.12, 0.08), (0.08, 0.15), (0.03, 0.20)], segs=8)
+    if emit_collider:
+        csx, csz = (length, 0.30) if along_x else (0.30, length)
+        add_collider(cx, 0.55, cz, csx, 1.15, csz, tag)
 
 
 def add_walk_deck(cx, cy_top, cz, sx, sz, thick=0.30, tag="", rot_z=0.0, surface="stone"):
@@ -1077,16 +1105,18 @@ B["stone_carved"].add_box(1.95, 0.02, 12.8, 0.36, 0.10, 18.4)
 B["stone"].add_box(2.05, -0.58, -10.8, 0.52, 1.24, 22.4)
 B["stone_carved"].add_box(1.95, 0.02, -10.8, 0.36, 0.10, 22.4)
 
-# East bank stepped nook descending into canal water (z = 2.0, f_26 bottom-right — UNBURIED!)
-B["stone"].add_box(3.38, -0.58, 2.0, 0.42, 1.24, 3.5)
+# East bank stepped nook descending into canal water (z = 2.0, f_26 bottom-right — UNBURIED, dry above WATER_Y=-0.55!)
+B["stone"].add_box(3.55, -0.58, 2.0, 0.30, 1.16, 3.5)
 for sz_cheek in (0.35, 3.65):
     B["stone"].add_box(2.60, -0.58, sz_cheek, 1.56, 1.24, 0.30)
     B["stone_carved"].add_box(2.60, 0.02, sz_cheek, 1.58, 0.10, 0.34)
 for s in range(5):
-    step_y = -0.06 - s * 0.15
-    step_x = 3.04 - s * 0.25
-    B["paving"].add_box(step_x, step_y - 0.10, 2.0, 0.28, 0.20, 3.0)
-    B["stone_carved"].add_box(step_x - 0.12, step_y - 0.01, 2.0, 0.06, 0.05, 3.02)
+    step_y = -0.06 - s * 0.10
+    step_x = 3.22 - s * 0.30
+    B["paving"].add_box(step_x, step_y - 0.10, 2.0, 0.34, 0.20, 3.0)
+    B["stone_carved"].add_box(step_x - 0.14, step_y - 0.01, 2.0, 0.06, 0.05, 3.02)
+# Subtle wet stone lip along canal edge of bottom step (keeps player dry above water)
+B["stone_carved"].add_box(1.88, -0.44, 2.0, 0.12, 0.12, 3.04)
 
 # Walkways & plazas (East promenade split cleanly so step recess x in [1.8, 3.35], z in [0.4, 3.6] is OPEN!)
 B["paving"].add_box(-3.2, -0.15, 0.0, 2.9, 0.30, 44.0)
@@ -1097,19 +1127,24 @@ B["paving"].add_box(0.0, -0.15, 22.5, 18.0, 0.30, 5.0)
 B["paving"].add_box(-6.0, -0.15, -21.8, 34.0, 0.30, 4.6)
 B["stone"].add_box(-11.0, -0.60, -24.1, 24.0, 1.15, 0.65)
 B["stone_carved"].add_box(-11.0, 0.02, -24.1, 24.2, 0.10, 0.78)
+B["stone"].add_box(6.7, -0.60, -24.1, 5.2, 1.15, 0.65)
+B["stone_carved"].add_box(6.7, 0.02, -24.1, 5.4, 0.10, 0.78)
 B["paving"].add_box(13.5, -0.15, -33.0, 5.2, 0.30, 24.0)
 B["stone"].add_box(-7.0, -0.58, -41.6, 44.0, 1.20, 0.70)
 B["stone_carved"].add_box(-7.0, 0.02, -41.6, 44.2, 0.10, 0.84)
 B["paving"].add_box(-7.0, -0.15, -43.5, 44.0, 0.30, 3.6)
 
 # West Canal Planter Wall with weathered brick lattice parapet (f_17) & greenery
-for pz0, pz1 in [(-18.5, -5.8), (-3.2, 8.2), (11.2, 19.5)]:
+# Split cleanly around arch bridge entrance z in [-17.1, -14.5] so west ramp is walkable!
+for pi, (pz0, pz1) in enumerate([(-18.5, -17.1), (-14.5, -5.8), (-3.2, 8.2), (11.2, 19.5)]):
     plen = pz1 - pz0
     pzc = (pz0 + pz1) * 0.5
     B["stone"].add_box(-2.15, 0.24, pzc, 0.42, 0.48, plen)
     B["brick_lattice"].add_box(-2.15, 0.62, pzc, 0.16, 0.28, plen - 0.10)
     B["stone_carved"].add_box(-2.15, 0.79, pzc, 0.50, 0.08, plen + 0.08)
     B["soil"].add_box(-2.48, 0.24, pzc, 0.72, 0.48, plen - 0.1)
+    add_collider(-2.40, 0.46, pzc, 0.92, 0.92, plen, f"west_planter_{pi}")
+    add_solid_prop(f"west_planter_{pi}", -2.40, 0.46, pzc)
     n_cl = max(4, int(plen / 0.78))
     for k in range(n_cl):
         fz = pz0 + 0.42 + k * (plen - 0.84) / max(1, n_cl - 1) if n_cl > 1 else pzc
@@ -1125,6 +1160,8 @@ for fz in [-18.2, -13.4, -11.0, -7.8, -2.5, 4.8, 9.2]:
 B["stone"].add_box(6.6, 0.28, 16.5, 1.4, 0.56, 5.2)
 B["stone_carved"].add_box(6.6, 0.59, 16.5, 1.54, 0.08, 5.36)
 B["soil"].add_box(6.6, 0.46, 16.5, 1.2, 0.16, 4.9)
+add_collider(6.6, 0.45, 16.5, 1.54, 0.90, 5.36, "east_planter")
+add_solid_prop("east_planter", 6.6, 0.45, 16.5)
 for fz in [14.4, 15.5, 16.6, 17.7, 18.6]:
     add_leaf_puff(B["leaf"], 6.5, 0.88, fz, radius=0.62, count=4, vertical_stretch=0.8)
     add_leaf_puff(B["flower_red"], 6.3, 0.96, fz + 0.18, radius=0.48, count=3, vertical_stretch=0.75)
@@ -1134,19 +1171,26 @@ bollard_prof = [
     (0.25, 0.0), (0.27, 0.05), (0.23, 0.11), (0.19, 0.19), (0.19, 0.27),
     (0.25, 0.34), (0.27, 0.40), (0.24, 0.46), (0.19, 0.51), (0.12, 0.54)
 ]
-for bz in [12.0, 9.8, 7.6, 5.4, -0.8, -2.5, -6.8, -8.8, -10.8, -12.8, -14.8]:
+for bi, bz in enumerate([12.0, 9.8, 7.6, 5.4, -0.8, -2.5, -6.8, -8.8, -10.8, -12.8, -14.8]):
     B["props_detail"].add_lathe(2.12, 0.0, bz, bollard_prof, segs=12)
+    add_collider(2.12, 0.28, bz, 0.50, 0.56, 0.50, f"east_bollard_{bi}")
+    if bi in (0, 5, 10):
+        add_solid_prop(f"east_bollard_{bi}", 2.12, 0.28, bz)
 
 # Carved stone bench on East promenade (f_17) -> Props_DetailStone
 for sz in [13.5, 16.0]:
     B["props_detail"].add_box(3.2, 0.24, sz, 0.55, 0.48, 0.22)
     B["props_detail"].add_box(3.2, 0.04, sz, 0.66, 0.08, 0.30)
 B["props_detail"].add_box(3.2, 0.52, 14.75, 0.64, 0.10, 3.08)
+add_collider(3.2, 0.29, 14.75, 0.64, 0.58, 3.08, "east_stone_bench")
+add_solid_prop("east_stone_bench", 3.2, 0.29, 14.75)
 
 # Sculpted wooden street trash bin with mini tiled hood (f_26!)
 B["wood_dark"].add_box(3.45, 0.44, -0.2, 0.48, 0.88, 0.48)
 B["wood_warm"].add_box(3.45, 0.50, -0.2, 0.52, 0.48, 0.52)
 B["roof"].add_curved_roof_slope(3.10, 3.80, -0.58, 0.18, 1.06, 0.90, sag=0.02, eave_curl=0.06, along_z=False, seg_u=4, seg_v=2)
+add_collider(3.45, 0.48, -0.2, 0.56, 0.96, 0.56, "east_trash_bin")
+add_solid_prop("east_trash_bin", 3.45, 0.48, -0.2)
 
 # Detailed Flat Bluestone Slab Bridge (z = -4.5, f_20 & f_26!)
 for dz in (-0.48, 0.0, 0.48):
@@ -1179,23 +1223,43 @@ for i in range(n_arch):
 add_walk_deck(-2.42, 0.07, -15.8, 0.56, 2.25, thick=0.20, tag="bridge_arch_ramp_w", rot_z=0.26, surface="bridge")
 add_walk_deck(2.42, 0.07, -15.8, 0.56, 2.25, thick=0.20, tag="bridge_arch_ramp_e", rot_z=-0.26, surface="bridge")
 
-# Base Walk Decks (exact dry walkable geometry — replaces giant flat 110x110 box!)
-add_walk_deck(-10.11, 0.0, 0.2, 16.58, 49.2, thick=0.30, tag="west_bank", surface="stone")
-add_walk_deck(5.61, 0.0, 14.4, 7.58, 21.6, thick=0.30, tag="east_south", surface="stone")
+# Base Walk Decks (exact dry walkable geometry — trimmed flush to visible balustrades!)
+add_walk_deck(-10.11, 0.0, -0.65, 16.58, 46.9, thick=0.30, tag="west_bank", surface="stone")
+add_walk_deck(5.61, 0.0, 13.2, 7.58, 19.2, thick=0.30, tag="east_south", surface="stone")
 add_walk_deck(5.61, 0.0, -11.85, 7.58, 24.5, thick=0.30, tag="east_north", surface="stone")
 add_walk_deck(6.4, 0.0, 2.0, 6.0, 3.2, thick=0.30, tag="east_mid", surface="stone")
 for s in range(5):
-    step_y = -0.06 - s * 0.15
-    step_x = 3.04 - s * 0.25
-    add_walk_deck(step_x, step_y, 2.0, 0.30, 3.0, thick=0.20, tag=f"canal_step_{s}", surface="stone")
-add_walk_deck(0.0, 0.0, 22.6, 18.0, 5.2, thick=0.30, tag="south_plaza", surface="stone")
-add_walk_deck(-6.0, 0.0, -21.95, 34.0, 4.3, thick=0.30, tag="north_plaza", surface="stone")
+    step_y = -0.06 - s * 0.10
+    step_x = 3.22 - s * 0.30
+    add_walk_deck(step_x, step_y, 2.0, 0.36, 3.0, thick=0.20, tag=f"canal_step_{s}", surface="stone")
+add_walk_deck(2.15, 0.0, 21.4, 13.7, 2.8, thick=0.30, tag="south_plaza", surface="stone")
+add_walk_deck(-4.8, 0.0, -21.95, 27.6, 4.3, thick=0.30, tag="north_plaza", surface="stone")
+add_walk_deck(-5.30, 0.04, 3.75, 1.90, 1.60, thick=0.18, tag="sweet_alcove_floor", surface="wood")
+
+# Perimeter readable stone balustrades & corner enclosure walls (zero void leaks!)
+add_stone_balustrade(-4.7, 22.6, 8.8, 22.6, height=0.92, tag="south_plaza_rail")
+add_stone_balustrade(8.8, 15.0, 8.8, 22.6, height=0.92, tag="east_south_rail")
+add_stone_balustrade(8.8, -24.1, 8.8, -19.0, height=0.92, tag="north_plaza_rail_e")
+add_stone_balustrade(-18.4, -24.1, -18.4, -19.8, height=0.92, tag="north_plaza_rail_w")
+add_stone_balustrade(-18.4, -24.1, -6.8, -24.1, height=0.86, emit_collider=False)
+add_stone_balustrade(4.4, -24.1, 8.8, -24.1, height=0.86, emit_collider=False)
+add_stone_balustrade(-1.82, 20.0, 1.82, 20.0, height=0.78, emit_collider=False)
+# Corner return wall closing dead-end SW corner behind court_south
+B["plaster"].add_subdiv_wall(-4.7, 1.35, 21.2, 0.50, 2.7, 2.8, seg_h=3, seg_w=2)
+B["roof"].add_box(-4.7, 2.80, 21.2, 0.90, 0.18, 3.0)
+add_collider(-4.7, 1.4, 21.2, 0.56, 2.8, 2.8, "west_wall_s_ext")
+# Backlot sealing wall north of west canal building void (clear of Preset 6 at z=-23.4)
+B["plaster_aged"].add_subdiv_wall(-11.55, 1.80, -19.8, 13.7, 3.6, 0.50, seg_h=4, seg_w=4)
+B["stone"].add_box(-11.55, 0.25, -19.8, 13.7, 0.50, 0.56)
+B["roof"].add_box(-11.55, 3.72, -19.8, 13.9, 0.22, 0.92)
+add_collider(-11.55, 1.8, -19.8, 13.7, 3.6, 0.56, "west_backlot_wall_n")
 
 # Watertight Colliders (canal split around bridges & east descend steps; pond south rail split around gate & teahouse!)
 add_collider(-1.82, 0.6, 8.15, 0.2, 1.4, 23.7, "canal_west_south")
 add_collider(-1.82, 0.6, -10.0, 0.2, 1.4, 9.4, "canal_west_mid")
 add_collider(-1.82, 0.6, -19.5, 0.2, 1.4, 5.2, "canal_west_north")
 add_collider(1.82, 0.6, 11.8, 0.2, 1.4, 16.4, "canal_east_south")
+add_collider(1.80, 0.10, 2.0, 0.14, 1.10, 3.2, "canal_step_edge")
 add_collider(1.82, 0.6, -1.65, 0.2, 1.4, 4.1, "canal_east_mid_s")
 add_collider(1.82, 0.6, -10.0, 0.2, 1.4, 9.4, "canal_east_mid_n")
 add_collider(1.82, 0.6, -19.5, 0.2, 1.4, 5.2, "canal_east_north")
@@ -1217,7 +1281,7 @@ for pz in [12.5, 8.8, 5.2, 1.8, -1.6, -7.2, -10.6, -13.8, -18.5]:
 add_matouqiang_wall(-4.7, 13.8, 12.0, 5.4, [6.2, 7.6, 8.8, 7.4, 6.2], face_dir=1, thick=0.58, led=True, medallion=True, frieze=True, openings=[(8.60, 10.50, 2.95)])
 add_matouqiang_wall(-4.7, 2.2, 11.2, 5.2, [6.0, 7.4, 8.6, 7.0], face_dir=1, thick=0.58, led=True, medallion=True, frieze=True, openings=[(3.08, 4.46, 2.55)])
 add_matouqiang_wall(-4.7, -9.8, 13.0, 5.5, [6.4, 7.9, 9.2, 8.0, 6.6], face_dir=1, thick=0.58, led=True, medallion=True, frieze=True)
-add_matouqiang_wall(-4.7, -18.2, 5.0, 5.0, [6.1, 7.2], face_dir=1, thick=0.55, led=True, medallion=False, frieze=False)
+add_matouqiang_wall(-4.7, -17.85, 4.3, 5.0, [6.1, 7.2], face_dir=1, thick=0.55, led=True, medallion=False, frieze=False)
 
 # Back building walls & roofs (z=2.2 wall split cleanly around Sweet Shop 甜颜蜜屿 tea alcove z in [3.08, 4.46]!)
 B["plaster"].add_subdiv_wall(-5.3, 2.8, 6.08, 1.2, 5.6, 3.24, seg_h=3, seg_w=2)
@@ -1226,8 +1290,11 @@ B["plaster"].add_subdiv_wall(-5.3, 4.10, 3.77, 1.2, 3.0, 1.38, seg_h=2, seg_w=1)
 B["roof"].add_curved_roof_slope(-5.9, -4.5, -3.4, 7.8, 6.2, 5.3, sag=0.12, eave_curl=0.10, along_z=True)
 B["plaster"].add_subdiv_wall(-5.3, 2.8, -9.8, 1.2, 5.6, 12.8, seg_h=3, seg_w=2)
 B["roof"].add_curved_roof_slope(-5.9, -4.5, -16.2, -3.4, 6.5, 5.5, sag=0.12, eave_curl=0.10, along_z=True)
-B["plaster"].add_subdiv_wall(-5.3, 2.8, -18.2, 1.2, 5.6, 4.8, seg_h=3, seg_w=2)
-B["roof"].add_curved_roof_slope(-5.9, -4.5, -20.6, -15.8, 6.2, 5.3, sag=0.12, eave_curl=0.10, along_z=True)
+B["plaster"].add_subdiv_wall(-5.3, 2.8, -17.9, 1.2, 5.6, 4.2, seg_h=3, seg_w=2)
+B["roof"].add_curved_roof_slope(-5.9, -4.5, -20.0, -15.8, 6.2, 5.3, sag=0.12, eave_curl=0.10, along_z=True)
+# Clean carved stone pilaster/endcap at west_wall_mid2 north corner (z=-20.0) & west_wall_s south corner (z=19.8)
+B["stone_carved"].add_box(-4.7, 2.5, -20.0, 0.64, 5.0, 0.16)
+B["stone_carved"].add_box(-4.7, 0.18, 19.8, 0.66, 0.36, 0.20)
 
 # Courtyard doorway paving threshold + East side wall + carved portals
 B["paving"].add_box(-4.95, -0.15, 9.55, 1.1, 0.30, 2.15)
@@ -1249,17 +1316,28 @@ for k in range(4):
 for k in range(3):
     add_hanging_lantern(-4.02, 2.40 + k * 0.72, 16.5, style="red", r=0.20, h=0.40, cord_len=0.15)
 
-# Sweet Shop 甜颜蜜屿: hollow warm-lit recessed tea alcove (x=-4.7..-6.2) + hinged door + Blossom Arch (f_26 left!)
-B["wood_warm"].add_box(-5.45, 0.02, 3.77, 1.72, 0.04, 1.66)
+# Sweet Shop 甜颜蜜屿: hollow warm-lit recessed tea alcove (x=-4.35..-6.25) + stone door frame + hinged door + Blossom Arch
+B["wood_warm"].add_box(-5.30, 0.02, 3.75, 1.90, 0.04, 1.66)
 B["plaster"].add_box(-6.28, 1.32, 3.77, 0.16, 2.64, 1.82)
 B["plaster"].add_box(-5.50, 1.32, 2.94, 1.65, 2.64, 0.18)
 B["plaster"].add_box(-5.50, 1.32, 4.60, 1.65, 2.64, 0.18)
 B["wood_dark"].add_box(-5.45, 2.60, 3.77, 1.72, 0.12, 1.82)
-B["wood_warm"].add_box(-5.90, 0.46, 3.77, 0.44, 0.92, 1.34)
-B["props_detail"].add_lathe(-5.88, 0.92, 3.55, [(0.055, 0.0), (0.075, 0.06), (0.045, 0.14), (0.032, 0.17)], segs=10)
-B["props_detail"].add_lathe(-5.88, 0.92, 3.92, [(0.028, 0.0), (0.038, 0.06), (0.036, 0.075)], segs=8)
+# Warm wooden tea counter along back wall + 2 ceramic tea jars + cup
+B["wood_dark"].add_box(-5.92, 0.44, 3.77, 0.40, 0.88, 1.30)
+B["wood_warm"].add_box(-5.92, 0.90, 3.77, 0.46, 0.06, 1.36)
+B["ceramic_dark"].add_lathe(-5.90, 0.93, 3.48, [(0.055, 0.0), (0.088, 0.08), (0.080, 0.18), (0.048, 0.24), (0.058, 0.27)], segs=12)
+B["ceramic_dark"].add_lathe(-5.90, 0.93, 4.06, [(0.052, 0.0), (0.082, 0.07), (0.074, 0.16), (0.044, 0.21), (0.054, 0.24)], segs=12)
+B["props_detail"].add_lathe(-5.82, 0.93, 3.77, [(0.028, 0.0), (0.038, 0.06), (0.036, 0.075)], segs=8)
 B["window_glow"].add_quad((-6.16, 1.05, 4.35), (-6.16, 1.05, 3.20), (-6.16, 2.35, 3.20), (-6.16, 2.35, 4.35))
+# Carved stone jambs, low threshold & lintel cap grounding Door_SweetShop in masonry
+B["stone_carved"].add_box(-4.48, 0.025, 3.77, 0.38, 0.05, 1.66)
+for jz_ss in (3.01, 4.53):
+    B["stone_carved"].add_box(-4.48, 1.24, jz_ss, 0.34, 2.48, 0.14)
+B["stone_carved"].add_box(-4.48, 2.60, 3.77, 0.38, 0.14, 1.68)
 B["wood_dark"].add_box(-4.48, 2.49, 3.77, 0.30, 0.18, 1.44)
+# Bracketed hanging amber lantern right beside SweetShop frame (matches lantern_sweetshop interactable!)
+B["wood_dark"].add_box(-4.24, 2.60, 3.04, 0.44, 0.06, 0.06)
+add_hanging_lantern(-4.06, 2.22, 3.04, style="amber", r=0.16, h=0.32, cord_len=0.22)
 make_hinged_door_obj("Door_SweetShop", -4.42, 0.04, 3.10, (0.0, 1.18, 0.66), 0.08, 2.36, 1.32, -95.0, "Tiệm 甜颜蜜屿", closed_by_default=True, mat_key="wood_dark", brass_side=1.0)
 B["sign_ty_v"].add_quad((-4.10, 2.62, 4.18), (-4.10, 2.62, 3.38), (-4.10, 4.46, 3.38), (-4.10, 4.46, 4.18))
 B["wood_dark"].add_box(-4.18, 3.54, 3.78, 0.10, 1.92, 0.88)
@@ -1298,10 +1376,12 @@ add_led_strip(-2.98, 5.64, -16.4, -2.98, 5.64, -12.0, thickness=0.038, register_
 # West wall colliders split cleanly around courtyard portal [8.6, 10.5] & sweet shop alcove [3.08, 4.46]
 add_collider(-4.7, 2.5, 15.15, 0.65, 5.0, 9.30, "west_wall_s")
 add_collider(-4.7, 2.5, 6.53, 0.65, 5.0, 4.14, "west_wall_mid1")
-add_collider(-4.7, 2.5, -8.96, 0.65, 5.0, 24.08, "west_wall_mid2")
+add_collider(-4.7, 2.5, -8.46, 0.65, 5.0, 23.08, "west_wall_mid2")
 add_collider(-6.28, 1.32, 3.77, 0.24, 2.64, 1.84, "sweet_alcove_back")
 add_collider(-5.50, 1.32, 2.94, 1.65, 2.64, 0.20, "sweet_alcove_n")
 add_collider(-5.50, 1.32, 4.60, 1.65, 2.64, 0.20, "sweet_alcove_s")
+add_collider(-5.92, 0.46, 3.77, 0.46, 0.93, 1.36, "sweet_alcove_counter")
+add_solid_prop("sweet_alcove_counter", -5.92, 0.46, 3.77)
 
 
 # ===========================================================================
@@ -1314,10 +1394,15 @@ add_matouqiang_wall(8.6, -12.5, 14.0, 5.6, [6.6, 8.0, 9.2, 7.8], face_dir=-1, th
 add_matouqiang_wall(8.6, 2.0, 14.0, 5.4, [6.2, 7.6, 8.6, 7.2], face_dir=-1, thick=0.52, led=True, medallion=True, frieze=True)
 add_matouqiang_wall(8.6, 14.0, 10.0, 5.2, [6.0, 7.4, 6.4], face_dir=-1, thick=0.52, led=True, medallion=False, frieze=False)
 
-for sz, sign_batch, has_sign in [(-12.5, "sign_tea", True), (-5.5, "sign_craft", True), (1.5, None, False), (8.5, None, False)]:
-    for dz in (-2.4, -0.8, 0.8, 2.4):
+for si, (sz, sign_batch, has_sign) in enumerate([(-12.5, "sign_tea", True), (-5.5, "sign_craft", True), (1.5, None, False), (8.5, None, False)]):
+    for di, dz in enumerate((-2.4, -0.8, 0.8, 2.4)):
         B["stone_carved"].add_lathe(7.35, 0.0, sz + dz, [(0.16, 0.0), (0.14, 0.14)], segs=10)
         B["wood_dark"].add_cylinder(7.35, 1.62, sz + dz, 0.10, 0.09, 3.0, segs=8)
+        add_collider(7.35, 1.5, sz + dz, 0.30, 3.0, 0.30, f"east_col_{si}_{di}")
+        if si == 0 and di == 1:
+            add_solid_prop("east_col_0_1", 7.35, 1.5, sz + dz)
+        if si == 3 and di == 2:
+            add_solid_prop("east_col_3_2", 7.35, 1.5, sz + dz)
     B["window_glow"].add_quad((8.52, 0.25, sz - 2.1), (8.52, 0.25, sz + 2.1), (8.52, 2.85, sz + 2.1), (8.52, 2.85, sz - 2.1))
     B["roof"].add_curved_roof_slope(8.65, 6.72, sz - 3.0, sz + 3.0, 3.88, 3.02, sag=0.10, eave_curl=0.14, along_z=True)
     add_led_strip(6.95, 2.96, sz - 2.9, 6.95, 2.96, sz + 2.9, thickness=0.036, register_reach=2.0)
@@ -1325,6 +1410,16 @@ for sz, sign_batch, has_sign in [(-12.5, "sign_tea", True), (-5.5, "sign_craft",
         B[sign_batch].add_quad((6.88, 3.12, sz - 1.25), (6.88, 3.12, sz + 1.25), (6.88, 3.82, sz + 1.25), (6.88, 3.82, sz - 1.25))
     add_hanging_lantern(7.08, 2.55, sz - 1.8, style="amber", r=0.16, h=0.32, cord_len=0.28)
     add_hanging_lantern(7.08, 2.55, sz + 1.8, style="amber", r=0.16, h=0.32, cord_len=0.28)
+
+# Eye-level standing wooden plaque/easel for board_east_tea beside shop column (x=6.95, z=-12.5)
+for lz_e in (-12.80, -12.20):
+    B["wood_dark"].add_box(6.95, 0.04, lz_e, 0.28, 0.08, 0.08)
+    B["wood_dark"].add_box(6.95, 0.80, lz_e, 0.07, 1.56, 0.07)
+B["wood_dark"].add_box(6.95, 1.28, -12.5, 0.08, 0.72, 0.68)
+B["roof"].add_box(6.95, 1.69, -12.5, 0.24, 0.08, 0.84)
+B["sign_tea"].add_quad((6.90, 0.98, -12.80), (6.90, 0.98, -12.20), (6.90, 1.56, -12.20), (6.90, 1.56, -12.80))
+add_collider(6.95, 0.86, -12.5, 0.30, 1.72, 0.78, "east_tea_board")
+add_solid_prop("east_tea_board", 6.95, 0.86, -12.5)
 
 # Merged East shopfront light (keeps total lights_warm <= 7!)
 META["lights_warm"].append({"p": [5.8, 2.5, -8.8], "c": [1.0, 0.66, 0.22], "e": 1.8, "r": 11.0, "night_boost": 1.6})
@@ -1355,6 +1450,10 @@ B["bark"].add_smooth_spline_branch([(5.9, 0.0, 14.0), (5.75, 1.8, 13.8), (5.45, 
 B["bark"].add_smooth_spline_branch([(5.75, 1.8, 13.8), (6.15, 3.1, 14.3)], [0.09, 0.04], segs=6)
 for lx_t, ly_t, lz_t, rad_t in [(5.5, 3.5, 13.4, 0.95), (6.1, 3.3, 14.2, 0.85), (5.8, 4.1, 13.8, 0.78)]:
     add_leaf_puff(B["leaf"], lx_t, ly_t, lz_t, radius=rad_t, count=4, vertical_stretch=0.82)
+add_collider(7.1, 1.2, 6.4, 0.55, 2.4, 0.55, "east_tree_overhang")
+add_solid_prop("east_tree_overhang", 7.1, 1.2, 6.4)
+add_collider(5.9, 1.2, 14.0, 0.42, 2.4, 0.42, "east_tree_prom")
+add_solid_prop("east_tree_prom", 5.9, 1.2, 14.0)
 add_collider(8.6, 2.5, -2.0, 0.8, 5.0, 34.0, "east_shops")
 
 
@@ -1374,9 +1473,10 @@ B["soil"].add_box(-7.5, 0.22, 11.6, 2.3, 0.16, 2.3)
 for px, pz in [(-7.8, 12.0), (-7.1, 11.2), (-13.2, 11.8), (-13.0, 9.8), (-13.4, 7.6)]:
     add_leaf_puff(B["leaf"], px, 0.72, pz, radius=0.68, count=4, vertical_stretch=0.78)
 
-# North back courtyard wall (f_12!) — continuous mottled aged ochre-grey plaster + low stone threshold!
-B["plaster_aged"].add_subdiv_wall(-11.8, 2.8, 4.1, 14.0, 5.6, 0.55, seg_h=6, seg_w=5)
-B["stone"].add_box(-11.8, 0.16, 4.35, 13.6, 0.32, 0.16)
+# North back courtyard wall (f_12!) — trimmed flush at x=-6.25 against sweet_alcove_back, header seals above alcove roof!
+B["plaster_aged"].add_subdiv_wall(-12.20, 2.8, 4.1, 11.90, 5.6, 0.55, seg_h=6, seg_w=5)
+B["plaster_aged"].add_subdiv_wall(-6.08, 4.13, 4.1, 0.42, 2.94, 0.55, seg_h=3, seg_w=1)
+B["stone"].add_box(-12.20, 0.16, 4.35, 11.90, 0.32, 0.16)
 B["roof"].add_curved_roof_slope(-18.6, -5.0, 4.1, 6.25, 5.25, 3.72, sag=0.14, eave_curl=0.12, along_z=False)
 
 # Sunlit 2nd-story rear courtyard pavilion (shifted left so upper-right sky opens cleanly for sunset orb in f_03!)
@@ -1397,7 +1497,7 @@ B["brass"].add_uv_sphere(-9.20, 1.16, 4.46, 0.05, 0.05, 0.03, u_seg=8, v_seg=6)
 for ix, iy, iz, w, h in [
     (-9.4, 3.25, 4.43, 2.2, 1.5),
     (-7.8, 3.05, 4.44, 2.1, 1.7),
-    (-6.6, 2.65, 4.43, 1.8, 1.5),
+    (-7.0, 2.65, 4.43, 1.4, 1.5),
     (-10.6, 3.35, 4.43, 1.6, 1.2),
 ]:
     B["ivy"].add_quad((ix - w * 0.5, iy - h * 0.5, iz), (ix + w * 0.5, iy - h * 0.5, iz),
@@ -1551,9 +1651,33 @@ add_carp_lantern(-9.4, 2.05, 8.3, yaw=-0.65, scale=0.78)
 META["lights_warm"].append({"p": [-10.6, 3.5, 8.8], "c": [1.0, 0.56, 0.20], "e": 1.65, "r": 11.0, "night_boost": 1.45})
 META["lights_warm"].append({"p": [-0.2, 3.4, 1.5], "c": [1.0, 0.58, 0.22], "e": 1.6, "r": 13.5, "night_boost": 1.55})
 
-add_collider(-11.8, 2.5, 4.1, 14.2, 5.2, 0.7, "court_north")
+add_collider(-12.20, 2.5, 4.1, 11.90, 5.2, 0.7, "court_north")
 add_collider(-11.8, 2.5, 18.2, 14.2, 5.2, 0.7, "court_south")
 add_collider(-17.8, 2.5, 11.2, 0.7, 5.2, 14.4, "court_west")
+add_collider(-7.5, 0.30, 11.6, 2.6, 0.60, 2.6, "court_planter")
+add_solid_prop("court_planter", -7.5, 0.30, 11.6)
+add_collider(-12.75, 1.2, 8.35, 0.58, 2.4, 0.58, "court_tree_hero")
+add_solid_prop("court_tree_hero", -12.75, 1.2, 8.35)
+add_collider(-7.4, 1.2, 10.8, 0.44, 2.4, 0.44, "court_tree_2")
+add_solid_prop("court_tree_2", -7.4, 1.2, 10.8)
+add_collider(-11.05, 0.58, 5.25, 0.94, 1.16, 0.94, "court_urn")
+add_solid_prop("court_urn", -11.05, 0.58, 5.25)
+add_collider(-8.0, 0.45, 5.55, 0.60, 0.90, 0.56, "court_armchair")
+add_solid_prop("court_armchair", -8.0, 0.45, 5.55)
+add_collider(-12.3, 0.25, 5.15, 1.30, 0.50, 0.42, "court_bench")
+add_solid_prop("court_bench", -12.3, 0.25, 5.15)
+add_collider(-7.85, 0.65, 4.92, 0.72, 1.30, 0.35, "court_chalkboard")
+add_solid_prop("court_chalkboard", -7.85, 0.65, 4.92)
+add_collider(-7.35, 0.35, 5.75, 0.52, 0.70, 0.52, "court_small_pot")
+add_solid_prop("court_small_pot", -7.35, 0.35, 5.75)
+add_collider(-14.6, 1.5, 11.2, 0.38, 3.0, 13.8, "court_west_balcony_wall")
+for bpi, pz_bal in enumerate([4.7, 6.8, 8.9]):
+    add_collider(-13.85, 1.5, pz_bal, 0.24, 3.0, 0.24, f"court_balcony_pillar_{bpi}")
+    if bpi == 1:
+        add_solid_prop("court_balcony_pillar_1", -13.85, 1.5, pz_bal)
+add_collider(-15.5, 1.6, 12.1, 1.5, 3.2, 4.4, "court_stairs_enclosure")
+add_collider(-10.4, 0.85, 14.45, 8.2, 1.70, 1.55, "court_fg_tile_wall")
+add_solid_prop("court_fg_tile_wall", -10.4, 0.85, 14.45)
 
 
 # ===========================================================================
@@ -1815,12 +1939,16 @@ add_collider(-1.35, 0.26, -23.7, 0.92, 0.52, 0.74, "teahouse_table_2")
 add_collider(-6.95, 2.2, -23.0, 1.30, 4.4, 0.58, "pond_gate_l")
 add_collider(-3.85, 2.2, -23.0, 1.30, 4.4, 0.58, "pond_gate_r")
 add_collider(-5.40, 3.68, -23.0, 2.20, 1.44, 0.58, "pond_gate_hdr")
+B["plaster_aged"].add_box(-2.90, 1.7, -23.0, 0.72, 3.4, 0.42)
+add_collider(-2.90, 1.7, -23.0, 0.72, 3.4, 0.46, "teahouse_gate_link")
 add_collider(-5.5, 0.55, -26.2, 2.6, 1.1, 0.22, "boardwalk_rail_n_w")
 add_collider(1.5, 0.55, -26.2, 5.8, 1.1, 0.22, "boardwalk_rail_n_e")
 add_collider(-6.8, 0.55, -25.15, 0.22, 1.1, 2.1, "boardwalk_rail_w")
 add_collider(4.4, 0.55, -25.15, 0.22, 1.1, 2.1, "boardwalk_rail_e")
 add_collider(-4.2, 0.55, -27.5, 0.18, 1.1, 3.0, "pier_rail_w")
 add_collider(-1.4, 0.55, -27.5, 0.18, 1.1, 3.0, "pier_rail_e")
+add_collider(-4.05, 1.25, -28.85, 0.24, 2.55, 0.24, "pier_post_w")
+add_collider(-1.55, 1.25, -28.85, 0.24, 2.55, 0.24, "pier_post_e")
 
 
 # ===========================================================================
@@ -2096,17 +2224,17 @@ META["presets"] = [
 
 META["interactables"] = [
     {"id": "seat_east_bench", "kind": "seat", "label": "Ngồi nghỉ ghế đá bờ kênh", "pos": [3.2, 0.56, 14.75], "sit_pos": [3.2, 0.56, 14.75], "sit_yaw_deg": -90.0},
-    {"id": "seat_courtyard_chair", "kind": "seat", "label": "Ngồi ghế gỗ sân hồng", "pos": [-8.0, 0.45, 5.55], "sit_pos": [-8.0, 0.45, 5.55], "sit_yaw_deg": 0.0},
-    {"id": "seat_teahouse_1", "kind": "seat", "label": "Ngồi bàn trà trước", "pos": [-1.35, 0.44, -20.88], "sit_pos": [-1.35, 0.44, -20.88], "sit_yaw_deg": 180.0},
-    {"id": "seat_teahouse_2", "kind": "seat", "label": "Ngồi bàn trà sau", "pos": [-1.35, 0.44, -23.08], "sit_pos": [-1.35, 0.44, -23.08], "sit_yaw_deg": 180.0},
+    {"id": "seat_courtyard_chair", "kind": "seat", "label": "Ngồi ghế gỗ sân hồng", "pos": [-8.0, 0.45, 5.55], "sit_pos": [-8.0, 0.45, 5.55], "sit_yaw_deg": 180.0},
+    {"id": "seat_teahouse_1", "kind": "seat", "label": "Ngồi bàn trà trước", "pos": [-1.35, 0.44, -20.88], "sit_pos": [-1.35, 0.44, -20.88], "sit_yaw_deg": 0.0},
+    {"id": "seat_teahouse_2", "kind": "seat", "label": "Ngồi bàn trà sau", "pos": [-1.35, 0.44, -23.08], "sit_pos": [-1.35, 0.44, -23.08], "sit_yaw_deg": 0.0},
     {"id": "lantern_courtyard", "kind": "lantern", "label": "Bật/tắt đèn lồng sân hồng", "pos": [-10.7, 2.08, 6.2], "color": [1.0, 0.45, 0.16], "range": 6.5},
-    {"id": "lantern_sweetshop", "kind": "lantern", "label": "Bật/tắt đèn tiệm 甜颜蜜屿", "pos": [-4.05, 2.15, 3.78], "color": [1.0, 0.40, 0.28], "range": 6.0},
+    {"id": "lantern_sweetshop", "kind": "lantern", "label": "Bật/tắt đèn tiệm 甜颜蜜屿", "pos": [-4.06, 2.22, 3.04], "color": [1.0, 0.40, 0.28], "range": 6.0},
     {"id": "lantern_teahouse", "kind": "lantern", "label": "Bật/tắt đèn trần quán trà", "pos": [0.8, 2.55, -22.6], "color": [1.0, 0.68, 0.26], "range": 7.5},
-    {"id": "lantern_pier", "kind": "lantern", "label": "Bật/tắt đèn bến thuyền", "pos": [-1.55, 2.15, -28.85], "color": [1.0, 0.60, 0.20], "range": 6.5},
+    {"id": "lantern_pier", "kind": "lantern", "label": "Bật/tắt đèn bến thuyền", "pos": [-1.55, 2.12, -28.85], "color": [1.0, 0.60, 0.20], "range": 6.5},
     {"id": "board_courtyard_menu", "kind": "board", "label": "Đọc thực đơn sân 如意", "pos": [-7.85, 0.92, 4.92],
      "title": "Thực đơn Sân Hồng 如意",
      "body": "Trà xanh Hoàng Sơn Mao Phong — 28 tệ\nBánh hoa quế nóng — 18 tệ\nHồng chín ủ mật thu — 22 tệ\nNgắm hoàng hôn bên ghế gỗ và đèn cá chép."},
-    {"id": "board_east_tea", "kind": "board", "label": "Đọc bảng tiệm trà phố Đông", "pos": [6.88, 3.12, -12.5],
+    {"id": "board_east_tea", "kind": "board", "label": "Đọc bảng tiệm trà phố Đông", "pos": [6.95, 1.35, -12.5],
      "title": "Tiệm trà cổ phố Đông",
      "body": "Tường đầu ngựa Mã Đầu Tường (马头墙) đặc trưng kiến trúc Huy Châu vừa chắn lửa vừa dẫn ánh đèn vàng soi bóng dòng kênh."},
     {"id": "board_teahouse_lore", "kind": "board", "label": "Đọc bảng quán trà 茶决决", "pos": [2.85, 1.35, -22.6],
@@ -2132,12 +2260,11 @@ META["map_shapes"] = {
     ],
     "walkways": [
         [-4.7, -24.1, -1.82, 20.0],
-        [1.82, 3.6, 8.6, 20.0],
-        [1.82, -24.1, 8.6, 0.4],
-        [3.4, 0.4, 8.6, 3.6],
-        [-9.0, 20.0, 9.0, 22.5],
-        [-18.0, -24.1, 10.5, -19.8],
-        [11.0, -42.0, 16.0, -22.0],
+        [1.82, 3.6, 8.8, 20.0],
+        [1.82, -24.1, 8.8, 0.4],
+        [3.4, 0.4, 8.8, 3.6],
+        [-4.7, 20.0, 8.8, 22.6],
+        [-18.4, -24.1, 8.8, -19.8],
         [-22.0, -44.0, 16.0, -41.6],
     ],
     "courtyards": [
@@ -2212,7 +2339,7 @@ with open(OUT_META, "w", encoding="utf-8") as f:
     json.dump(META, f, ensure_ascii=False, indent=2)
 
 sky_tris = sum(v for k, v in batch_tris.items() if k.startswith("Env_Sky_"))
-print(f"v3.0 SUCCESS: {OUT_GLB} ({OUT_GLB.stat().st_size // 1024} KB)")
+print(f"v3.1 SUCCESS: {OUT_GLB} ({OUT_GLB.stat().st_size // 1024} KB)")
 print(f"Total triangles: {total_tris}, Mesh batches: {mesh_count}, Objects: {len(col_main.objects)}, Eave glow segments: {len(EAVE_SOURCES)}")
 print(f"Props_DetailStone tris: {batch_tris.get('Props_DetailStone', 0)}, Town_Persimmons tris: {batch_tris.get('Town_Persimmons', 0)}, Env_Sky_* tris: {sky_tris}")
-print(f"WalkDecks: {len(META['walk_decks'])}, Colliders: {len(META['colliders'])}, Doors: {len(META['doors'])}, Interactables: {len(META['interactables'])}, Zones: {len(META['zones'])}, Lanterns: {len(META['lantern_points'])}, Lights: {len(META['lights_warm'])}")
+print(f"WalkDecks: {len(META['walk_decks'])}, Colliders: {len(META['colliders'])}, SolidProps: {len(META['solid_props'])}, Doors: {len(META['doors'])}, Interactables: {len(META['interactables'])}, Zones: {len(META['zones'])}, Lanterns: {len(META['lantern_points'])}, Lights: {len(META['lights_warm'])}")

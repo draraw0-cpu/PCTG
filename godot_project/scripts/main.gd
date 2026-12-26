@@ -1,6 +1,6 @@
 extends Node3D
 
-## Huizhou Ancient Water Town (Wunvzhou-inspired) Multi-Platform 3D Map — v3.0
+## Huizhou Ancient Water Town (Wunvzhou-inspired) Multi-Platform 3D Map — v3.1
 ## Godot 4.8 GL Compatibility (GLES3)
 ## Features: Baked Vertex AO + Eave Glow Wall-Wash, Layer-Culled Planar Water Reflection
 ##           (water tiers 0/1/2 + live boat wake), True Sloped Walk Decks & Bridges,
@@ -235,11 +235,15 @@ func _prepare_shot_player_pose() -> void:
 	var sp: Array = meta.get("spawn_1p", [4.4, 0.05, 18.0])
 	player.position = Vector3(float(sp[0]), maxf(float(sp[1]), 0.05), float(sp[2]))
 	player.velocity = Vector3.ZERO
+	if player_col and not in_boat and not is_seated:
+		player_col.disabled = false
 	cam_yaw = deg_to_rad(float(meta.get("spawn_yaw_deg", 22.0)))
 	cam_pitch = -0.04
 	night_factor = 0.16
 	target_night = 0.16
 	_apply_lighting_state()
+	_update_active_zone()
+	_sync_zone_caption()
 	_update_player_camera(0.0, 0.0)
 	_sync_reflection_camera(true)
 
@@ -259,7 +263,7 @@ func _detect_platform() -> void:
 	if OS.has_feature("android"):
 		DisplayServer.screen_set_orientation(DisplayServer.SCREEN_SENSOR_LANDSCAPE)
 	if not is_mobile_os:
-		DisplayServer.window_set_title("Cổ trấn Huy Châu v3.0 — %s" % platform_label)
+		DisplayServer.window_set_title("Cổ trấn Huy Châu v3.1 — %s" % platform_label)
 		DisplayServer.window_set_min_size(Vector2i(640, 360))
 
 
@@ -864,7 +868,7 @@ func _setup_doors_and_interactables() -> void:
 			tb.position = pos + Vector3(0.0, 0.45, 0.0)
 		elif kind == "lantern":
 			var sh := SphereShape3D.new()
-			sh.radius = 0.52
+			sh.radius = 0.48
 			cs.shape = sh
 			tb.position = pos
 		elif kind == "board":
@@ -910,19 +914,25 @@ func _setup_doors_and_interactables() -> void:
 			var lit := bool(item.get("on_by_default", false))
 			var col_arr: Array = item.get("color", [1.0, 0.66, 0.24])
 			var lcol := Color(float(col_arr[0]), float(col_arr[1]), float(col_arr[2]))
+			# Tiny translucent additive ember core inside the real Blender lantern mesh (hidden when off)
 			var orb := MeshInstance3D.new()
+			orb.name = "LanternCore_%d" % iidx
 			var sph := SphereMesh.new()
-			sph.radius = 0.14
-			sph.height = 0.30
+			sph.radius = 0.06
+			sph.height = 0.12
+			sph.radial_segments = 10
+			sph.rings = 6
 			var lmat := StandardMaterial3D.new()
-			lmat.albedo_color = lcol if lit else lcol * 0.42
-			lmat.emission_enabled = true
-			lmat.emission = lcol
-			lmat.emission_energy_multiplier = 2.2 if lit else 0.12
-			lmat.roughness = 0.48
+			lmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+			lmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+			lmat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+			lmat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+			lmat.albedo_color = Color(lcol.r, lcol.g, lcol.b, 0.52)
 			sph.material = lmat
 			orb.mesh = sph
 			orb.position = pos
+			orb.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			orb.visible = lit
 			add_child(orb)
 			# GLES3 caps 8 OmniLights/mesh; keep toggleable lantern light off by default unless interacted
 			var ol := OmniLight3D.new()
@@ -935,6 +945,7 @@ func _setup_doors_and_interactables() -> void:
 			ol.visible = lit and high_quality
 			add_child(ol)
 			rec["lit"] = lit
+			rec["lantern_core"] = orb
 			rec["lantern_mat"] = lmat
 			rec["lantern_light"] = ol
 		interactables.append(rec)
@@ -1389,8 +1400,8 @@ func _sync_hud() -> void:
 
 
 func _state_sig() -> String:
-	return "%s|%s|%d|%d|%d|%d|%d" % [
-		interact_prompt, interact_kind,
+	return "%s|%s|%s|%d|%d|%d|%d|%d" % [
+		interact_prompt, interact_kind, current_preset_name,
 		int(is_crouching), int(is_seated), int(in_boat),
 		int(world_map_open), active_zone_idx,
 	]
@@ -1662,6 +1673,7 @@ func hud_fast_travel(zone_idx: int) -> void:
 	if view_mode == ViewMode.TOUR:
 		view_mode = ViewMode.FIRST_PERSON
 		_update_mode_ui()
+	_sync_zone_caption()
 	_update_player_camera(0.0, 0.0)
 	_sync_reflection_camera(true)
 	_update_interact_focus()
@@ -1722,6 +1734,7 @@ func _execute_interact(iidx: int) -> void:
 			if player_col:
 				player_col.disabled = true
 			is_seated = true
+			_sync_zone_caption()
 			_play_sfx("sit", 0.72)
 			hud_haptic()
 			_update_interact_focus()
@@ -1729,10 +1742,10 @@ func _execute_interact(iidx: int) -> void:
 		"lantern":
 			var lit := not bool(item.get("lit", false))
 			item["lit"] = lit
-			var lmat := item.get("lantern_mat", null) as StandardMaterial3D
+			var core := item.get("lantern_core", null) as MeshInstance3D
 			var ol := item.get("lantern_light", null) as OmniLight3D
-			if lmat:
-				lmat.emission_energy_multiplier = 2.2 if lit else 0.12
+			if core:
+				core.visible = lit
 			if ol:
 				ol.visible = lit and high_quality
 			interactables[iidx] = item
@@ -1762,8 +1775,12 @@ func _stand_up() -> void:
 	is_seated = false
 	if player_col:
 		player_col.disabled = false
-	player.position = seat_pos_pre
+	var sp: Array = meta.get("spawn_1p", [4.4, 0.05, 18.0])
+	var sp_vec := Vector3(float(sp[0]), maxf(float(sp[1]), 0.05), float(sp[2]))
+	player.position = _resolve_safe_walk_pos(seat_pos_pre, sp_vec)
 	player.velocity = Vector3.ZERO
+	_update_active_zone()
+	_sync_zone_caption()
 	_play_sfx("sit", 0.55, 1.15)
 	_update_interact_focus()
 	_sync_hud()
@@ -1788,6 +1805,7 @@ func _enter_boat() -> void:
 		player_visual.visible = false
 	if player_lantern_light:
 		player_lantern_light.visible = false
+	_sync_zone_caption()
 	_play_sfx("oar", 0.78, 0.92)
 	hud_haptic()
 	_update_interact_focus()
@@ -1802,13 +1820,23 @@ func _exit_boat() -> void:
 		player_col.disabled = false
 	boat_speed = 0.0
 	var ex: Array = meta.get("boat_dock_exit", [-2.8, 0.08, -28.0])
-	player.position = Vector3(float(ex[0]), maxf(float(ex[1]), 0.05), float(ex[2]))
+	var ex_vec := Vector3(float(ex[0]), maxf(float(ex[1]), 0.05), float(ex[2]))
+	var sp: Array = meta.get("spawn_1p", [4.4, 0.05, 18.0])
+	var fallback := Vector3(float(sp[0]), maxf(float(sp[1]), 0.05), float(sp[2]))
+	if zones.size() > 0:
+		var lz: Dictionary = zones[zones.size() - 1]
+		var lp: Array = lz.get("pos", [])
+		if lp.size() == 3:
+			fallback = Vector3(float(lp[0]), maxf(float(lp[1]), 0.05), float(lp[2]))
+	player.position = _resolve_safe_walk_pos(ex_vec, fallback)
 	player.velocity = Vector3.ZERO
 	fade_alpha = 0.55
 	if player_visual:
 		player_visual.visible = (view_mode == ViewMode.THIRD_PERSON)
 	if player_lantern_light:
 		player_lantern_light.visible = (view_mode == ViewMode.THIRD_PERSON)
+	_update_active_zone()
+	_sync_zone_caption()
 	_play_sfx("step_wood", 0.85, 0.95)
 	hud_haptic()
 	_update_interact_focus()
@@ -1941,10 +1969,87 @@ func _update_active_zone() -> void:
 	active_zone_idx = best_idx
 
 
+func _sync_zone_caption() -> void:
+	if view_mode == ViewMode.TOUR or zones.is_empty() or player == null:
+		return
+	var zidx := active_zone_idx
+	if zidx < 0 or zidx >= zones.size():
+		var best_i := -1
+		var best_d2 := INF
+		for i in range(zones.size()):
+			var zp: Array = zones[i].get("pos", [])
+			if zp.size() == 3:
+				var d2 := Vector2(player.position.x - float(zp[0]), player.position.z - float(zp[2])).length_squared()
+				if d2 < best_d2:
+					best_d2 = d2
+					best_i = i
+		zidx = best_i
+	if zidx < 0 or zidx >= zones.size():
+		return
+	var z: Dictionary = zones[zidx]
+	var zname := str(z.get("name", z.get("short", "")))
+	var zshort := str(z.get("short", zname))
+	var mode_tag := "Góc nhìn 1P" if view_mode == ViewMode.FIRST_PERSON else "Góc nhìn 3P"
+	if in_boat:
+		mode_tag = "Đang chèo thuyền"
+	elif is_seated:
+		mode_tag = "Đang ngồi nghỉ"
+	current_preset_name = zname
+	current_caption = "%s · %s" % [mode_tag, zshort]
+
+
+func _probe_walk_floor_y(x: float, z: float) -> Variant:
+	if not is_inside_tree() or player == null:
+		return null
+	var space := get_world_3d().direct_space_state
+	var rq := PhysicsRayQueryParameters3D.create(Vector3(x, 1.5, z), Vector3(x, water_y, z))
+	rq.collision_mask = 1
+	rq.exclude = [player.get_rid()]
+	var hit := space.intersect_ray(rq)
+	if hit.is_empty():
+		return null
+	var col := hit.get("collider", null) as Node
+	if col == null or not col.name.begins_with("WalkDeck_"):
+		return null
+	var floor_y := (hit["position"] as Vector3).y
+	if floor_y < water_y + 0.04:
+		return null
+	return floor_y
+
+
+func _probe_walk_floor_and_clearance(x: float, z: float) -> Variant:
+	var floor_v: Variant = _probe_walk_floor_y(x, z)
+	if floor_v == null:
+		return null
+	var floor_y := float(floor_v)
+	var cap := CapsuleShape3D.new()
+	cap.radius = 0.35
+	cap.height = STAND_HEIGHT
+	var sq := PhysicsShapeQueryParameters3D.new()
+	sq.shape = cap
+	sq.collision_mask = 1
+	sq.transform = Transform3D(Basis.IDENTITY, Vector3(x, floor_y + 0.95, z))
+	sq.exclude = [player.get_rid()]
+	if not get_world_3d().direct_space_state.intersect_shape(sq, 1).is_empty():
+		return null
+	return floor_y + 0.05
+
+
+func _resolve_safe_walk_pos(cand: Vector3, fallback: Vector3) -> Vector3:
+	var safe_y: Variant = _probe_walk_floor_and_clearance(cand.x, cand.z)
+	if safe_y != null:
+		return Vector3(cand.x, float(safe_y), cand.z)
+	var fb_y: Variant = _probe_walk_floor_and_clearance(fallback.x, fallback.z)
+	if fb_y != null:
+		return Vector3(fallback.x, float(fb_y), fallback.z)
+	return fallback
+
+
 func _rescue_from_water() -> void:
-	var target_pos := Vector3(4.4, 0.08, 18.0)
+	if player_col and not in_boat and not is_seated:
+		player_col.disabled = false
 	var sp: Array = meta.get("spawn_1p", [4.4, 0.08, 18.0])
-	target_pos = Vector3(float(sp[0]), maxf(float(sp[1]), 0.08), float(sp[2]))
+	var target_pos := Vector3(float(sp[0]), maxf(float(sp[1]), 0.08), float(sp[2]))
 	var best_d2 := INF
 	for z in zones:
 		var zp: Array = z.get("pos", [])
@@ -1962,6 +2067,8 @@ func _rescue_from_water() -> void:
 	player.position = target_pos
 	player.velocity = Vector3.ZERO
 	fade_alpha = 0.85
+	_update_active_zone()
+	_sync_zone_caption()
 	_play_sfx("splash", 0.92)
 	hud_haptic()
 
@@ -2053,9 +2160,13 @@ func _apply_quality_tier() -> void:
 		l.visible = high_quality
 	for item in interactables:
 		if str(item["kind"]) == "lantern":
+			var lit := bool(item.get("lit", false))
+			var core := item.get("lantern_core", null) as MeshInstance3D
+			if core:
+				core.visible = lit
 			var ol := item.get("lantern_light", null) as OmniLight3D
 			if ol:
-				ol.visible = bool(item.get("lit", false)) and high_quality
+				ol.visible = lit and high_quality
 	if player_lantern_light:
 		player_lantern_light.visible = (view_mode == ViewMode.THIRD_PERSON) and not in_boat
 	if world_env and world_env.environment:
@@ -2083,31 +2194,42 @@ func _set_view_mode(m: int) -> void:
 			is_seated = false
 		if player_col:
 			player_col.disabled = false
+		if presets.size() > 0 and active_preset_idx >= 0 and active_preset_idx < presets.size():
+			var p: Dictionary = presets[active_preset_idx]
+			current_preset_name = str(p.get("name", ""))
+			current_caption = str(p.get("desc", ""))
 	if view_mode != ViewMode.TOUR:
 		auto_tour = false
+		if player_col and not in_boat and not is_seated:
+			player_col.disabled = false
 		if prev_mode == ViewMode.TOUR:
 			var cur := camera.global_position
 			var sp: Array = meta.get("spawn_1p", [4.4, 0.05, 18.0])
-			var safe_x := clampf(cur.x, -15.5, 7.2)
-			var safe_z := clampf(cur.z, -23.5, 20.5)
-			if absf(safe_x) < 2.25 or safe_z < -23.5 or cur.z < -23.5 or cur.y >= 3.0:
-				safe_x = float(sp[0])
-				safe_z = float(sp[2])
-			else:
-				var candidate := Vector3(safe_x, 0.95, safe_z)
-				var cap := CapsuleShape3D.new()
-				cap.radius = 0.35
-				cap.height = 1.65
-				var sq := PhysicsShapeQueryParameters3D.new()
-				sq.shape = cap
-				sq.collision_mask = 1
-				sq.transform = Transform3D(Basis.IDENTITY, candidate)
-				sq.exclude = [player.get_rid()]
-				if not get_world_3d().direct_space_state.intersect_shape(sq, 1).is_empty():
-					safe_x = float(sp[0])
-					safe_z = float(sp[2])
-			player.position = Vector3(safe_x, maxf(float(sp[1]), 0.05), safe_z)
+			var sp_vec := Vector3(float(sp[0]), maxf(float(sp[1]), 0.05), float(sp[2]))
+			if is_crouching:
+				_apply_crouch_capsule(false)
+			var on_bridge := (cur.z > -5.5 and cur.z < -3.5) or (cur.z > -17.0 and cur.z < -14.6)
+			var in_canal := absf(cur.x) < 2.05 and cur.z > -19.8 and not on_bridge
+			var in_bounds := cur.x >= -18.0 and cur.x <= 8.6 and cur.z >= -28.8 and cur.z <= 22.2 and cur.y < 3.0
+			var target_pos := sp_vec
+			if in_bounds and not in_canal:
+				var floor_v: Variant = _probe_walk_floor_y(cur.x, cur.z)
+				if floor_v != null:
+					var floor_y := float(floor_v)
+					var cap := CapsuleShape3D.new()
+					cap.radius = 0.35
+					cap.height = STAND_HEIGHT
+					var sq := PhysicsShapeQueryParameters3D.new()
+					sq.shape = cap
+					sq.collision_mask = 1
+					sq.transform = Transform3D(Basis.IDENTITY, Vector3(cur.x, floor_y + 0.95, cur.z))
+					sq.exclude = [player.get_rid()]
+					if get_world_3d().direct_space_state.intersect_shape(sq, 1).is_empty():
+						target_pos = Vector3(cur.x, floor_y + 0.05, cur.z)
+			player.position = target_pos
 			player.velocity = Vector3.ZERO
+		_update_active_zone()
+		_sync_zone_caption()
 	_update_mode_ui()
 
 
@@ -2523,8 +2645,11 @@ func _physics_process(delta: float) -> void:
 	else:
 		_update_player_movement(delta)
 
+	var prev_zone_idx := active_zone_idx
 	_update_interact_focus()
 	_update_active_zone()
+	if view_mode != ViewMode.TOUR and active_zone_idx != prev_zone_idx:
+		_sync_zone_caption()
 	if _state_sig() != last_synced_state_sig:
 		_sync_hud()
 	_update_minimap_ui()
@@ -2679,8 +2804,10 @@ func _update_player_movement(delta: float) -> void:
 			if collider and collider.has_meta("surface"):
 				current_surface = str(collider.get_meta("surface"))
 
-	# Water rescue (never let player stay submerged in canal or lotus pond!)
-	if player.position.y < water_y + 0.12 and not in_boat and not is_seated:
+	# Water rescue (never teleport a player standing on valid walk decks / canal steps)
+	var submerged := player.position.y < water_y - 0.18
+	var off_floor_in_water := (not player.is_on_floor()) and player.position.y < water_y + 0.04
+	if (submerged or off_floor_in_water) and not in_boat and not is_seated:
 		_rescue_from_water()
 
 	var h_speed := Vector2(player.velocity.x, player.velocity.z).length()
