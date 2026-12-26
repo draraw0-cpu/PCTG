@@ -1,10 +1,12 @@
 extends Node3D
 
-## Huizhou Ancient Water Town (Wunvzhou-inspired) Multi-Platform 3D Map — v2.2
+## Huizhou Ancient Water Town (Wunvzhou-inspired) Multi-Platform 3D Map — v3.0
 ## Godot 4.8 GL Compatibility (GLES3)
-## Features: Baked Vertex AO + Eave Glow Wall-Wash, Aspect-Matched Planar Water Reflection
-##           (unoccluded & toggleable High/Low mobile tiers), 1P + 3P (SpringArm Raycast) +
-##           Tour/Orbit (6 video presets), Smooth Sunset<->Dusk<->Blue-Hour, Petals & Fireflies, Audio.
+## Features: Baked Vertex AO + Eave Glow Wall-Wash, Layer-Culled Planar Water Reflection
+##           (water tiers 0/1/2 + live boat wake), True Sloped Walk Decks & Bridges,
+##           6 Hinged Doors, Hollow Teahouse/Courtyard Interiors, Interactables (Seat/Lantern/
+##           Board/Wind Chime/Rideable Boat), Crouch & Dynamic FOV, Procedural Surface SFX,
+##           Vector Minimap & Fast Travel, 1P + 3P (SpringArm Raycast) + Tour/Orbit.
 
 enum ViewMode { FIRST_PERSON, THIRD_PERSON, TOUR }
 
@@ -12,8 +14,23 @@ const META_PATH := "res://assets/models/town_meta.json"
 const GLB_PATH := "res://assets/models/huizhou_town.glb"
 const AUDIO_PATH := "res://assets/audio/ambient_huizhou.ogg"
 
+const STAND_HEIGHT := 1.65
+const CROUCH_HEIGHT := 1.05
+const STAND_COL_Y := 0.85
+const CROUCH_COL_Y := 0.55
+const STAND_EYE_Y := 1.62
+const CROUCH_EYE_Y := 1.02
+const WALK_SPEED := 4.2
+const SPRINT_SPEED := 6.8
+const CROUCH_SPEED := 2.4
+const BOAT_MIN_X := -22.0
+const BOAT_MAX_X := 9.0
+const BOAT_MIN_Z := -39.8
+const BOAT_MAX_Z := -26.5
+
 var meta: Dictionary = {}
 var presets: Array = []
+var zones: Array = []
 var view_mode: int = ViewMode.TOUR
 var active_preset_idx: int = 3
 var night_factor: float = 0.08
@@ -23,7 +40,7 @@ var auto_tour_timer: float = 0.0
 var auto_tour_interval: float = 6.0
 var high_quality: bool = true  # true = Planar mirror reflection; false = ultra-light analytic water
 
-# Scene refs
+# Scene refs (kept public for verification/regression tests)
 var town_root: Node3D
 var boat_root: Node3D
 var boat_base_y: float = -0.55
@@ -40,6 +57,9 @@ var fireflies: GPUParticles3D
 var petals: GPUParticles3D
 var audio_player: AudioStreamPlayer
 var audio_muted: bool = false
+var sfx_bank: SfxBank
+var sfx_players: Array[AudioStreamPlayer] = []
+var sfx_cursor: int = 0
 
 # Planar Mirror Reflection SubViewport
 var refl_vp: SubViewport
@@ -47,13 +67,22 @@ var refl_cam: Camera3D
 var refl_frame_counter: int = 0
 var last_refl_xf: Transform3D = Transform3D.IDENTITY
 
-# Player / Camera
+# Player / Avatar / Camera
 var player: CharacterBody3D
+var player_col: CollisionShape3D
+var player_cap: CapsuleShape3D
 var player_visual: Node3D
 var player_lantern_light: OmniLight3D
+var avatar_arm_l: Node3D
+var avatar_arm_r: Node3D
+var avatar_leg_l: Node3D
+var avatar_leg_r: Node3D
+var avatar_lantern_pivot: Node3D
+var avatar_tassel: Node3D
 var camera: Camera3D
 var cam_yaw: float = 0.0
 var cam_pitch: float = -0.08
+var eye_y_cur: float = STAND_EYE_Y
 var third_person_dist: float = 4.2
 var tour_pos: Vector3 = Vector3(0.35, 2.75, 11.4)
 var tour_target: Vector3 = Vector3(-0.1, 2.05, -16.5)
@@ -70,6 +99,32 @@ var tour_to_pos: Vector3 = Vector3.ZERO
 var tour_to_target: Vector3 = Vector3.ZERO
 var tour_to_fov: float = 56.0
 var is_orbit_custom: bool = false
+
+# v3.0 Gameplay: Crouch, Footsteps, Doors, Interactables, Boat, Map, Reader, Fade
+var is_crouching: bool = false
+var is_seated: bool = false
+var seat_pos_pre: Vector3 = Vector3.ZERO
+var in_boat: bool = false
+var boat_yaw: float = 0.0
+var boat_speed: float = 0.0
+var boat_oar_timer: float = 0.0
+var boat_interact_body: StaticBody3D
+var boat_interact_idx: int = -1
+var current_surface: String = "stone"
+var last_step_phase: int = 0
+var doors: Array[Dictionary] = []
+var interactables: Array[Dictionary] = []
+var focused_interact_idx: int = -1
+var interact_prompt: String = ""
+var interact_kind: String = ""
+var chime_node: Node3D
+var chime_angle: float = 0.0
+var chime_vel: float = 0.0
+var world_map_open: bool = false
+var reader_open: bool = false
+var active_zone_idx: int = -1
+var fade_alpha: float = 0.0
+var last_synced_state_sig: String = ""
 
 # Input state
 var joy_vec: Vector2 = Vector2.ZERO
@@ -134,6 +189,7 @@ func _ready() -> void:
 	_setup_reflection_viewport()
 	_load_and_patch_town()
 	_build_colliders()
+	_setup_doors_and_interactables()
 	_build_warm_lights()
 	_build_ambient_particles()
 	_build_player_and_camera()
@@ -146,6 +202,9 @@ func _ready() -> void:
 	_update_mode_ui()
 	_apply_quality_tier()
 	_apply_lighting_state()
+	_update_water_boat_pos()
+	_update_active_zone()
+	_update_minimap_ui()
 	_apply_safe_area()
 	if not verify_dir.is_empty():
 		_init_verify_shots()
@@ -156,15 +215,33 @@ func _ready() -> void:
 	elif not shot_hud_path.is_empty():
 		if shot_mode_arg == "tour":
 			_set_view_mode(ViewMode.TOUR)
+			apply_preset(3, true)
 		elif shot_mode_arg == "3p":
 			_set_view_mode(ViewMode.THIRD_PERSON)
+			_prepare_shot_player_pose()
 		else:
 			_set_view_mode(ViewMode.FIRST_PERSON)
-		apply_preset(3, true)
+			_prepare_shot_player_pose()
 		if shot_open_panel and active_hud:
 			active_hud.set_panel_open(true)
 		_update_mode_ui()
+		_update_interact_focus()
+		_update_minimap_ui()
+		_sync_hud()
 		_apply_safe_area()
+
+
+func _prepare_shot_player_pose() -> void:
+	var sp: Array = meta.get("spawn_1p", [4.4, 0.05, 18.0])
+	player.position = Vector3(float(sp[0]), maxf(float(sp[1]), 0.05), float(sp[2]))
+	player.velocity = Vector3.ZERO
+	cam_yaw = deg_to_rad(float(meta.get("spawn_yaw_deg", 22.0)))
+	cam_pitch = -0.04
+	night_factor = 0.16
+	target_night = 0.16
+	_apply_lighting_state()
+	_update_player_camera(0.0, 0.0)
+	_sync_reflection_camera(true)
 
 
 func _detect_platform() -> void:
@@ -182,7 +259,7 @@ func _detect_platform() -> void:
 	if OS.has_feature("android"):
 		DisplayServer.screen_set_orientation(DisplayServer.SCREEN_SENSOR_LANDSCAPE)
 	if not is_mobile_os:
-		DisplayServer.window_set_title("Cổ trấn Huy Châu v2.2 — %s" % platform_label)
+		DisplayServer.window_set_title("Cổ trấn Huy Châu v3.0 — %s" % platform_label)
 		DisplayServer.window_set_min_size(Vector2i(640, 360))
 
 
@@ -200,8 +277,11 @@ func _apply_os_perf_settings() -> void:
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_WM_GO_BACK_REQUEST:
-		# Android Back button: close sheet -> expand HUD -> exit 1P/3P to Tour -> quit cleanly
-		if active_hud and bool(active_hud.panel_open) and not hud_collapsed:
+		if reader_open:
+			hud_close_reader()
+		elif world_map_open:
+			hud_toggle_world_map()
+		elif active_hud and bool(active_hud.panel_open) and not hud_collapsed:
 			active_hud.set_panel_open(false)
 		elif hud_collapsed:
 			_toggle_collapse()
@@ -260,6 +340,9 @@ func _exit_tree() -> void:
 	if audio_player:
 		audio_player.stop()
 		audio_player.stream = null
+	for sp in sfx_players:
+		sp.stop()
+		sp.stream = null
 
 
 func _load_meta() -> void:
@@ -271,6 +354,7 @@ func _load_meta() -> void:
 	if typeof(parsed) == TYPE_DICTIONARY:
 		meta = parsed
 		presets = meta.get("presets", [])
+		zones = meta.get("zones", [])
 		water_y = float(meta.get("water_y", -0.55))
 
 
@@ -316,7 +400,6 @@ func _setup_environment() -> void:
 
 
 func _setup_reflection_viewport() -> void:
-	# Aspect-matched lightweight mirrored camera SubViewport (throttled UPDATE_ONCE for mobile speed)
 	refl_vp = SubViewport.new()
 	refl_vp.name = "PlanarReflVP"
 	refl_vp.size = Vector2i(365, 205)
@@ -329,7 +412,7 @@ func _setup_reflection_viewport() -> void:
 
 	refl_cam = Camera3D.new()
 	refl_cam.name = "PlanarReflCam"
-	refl_cam.cull_mask = 1  # excludes water & Town_Soil on layer 2 so nothing occludes from below!
+	refl_cam.cull_mask = 1  # excludes water/soil (layer 2) and small detail props (layer 4)
 	refl_cam.near = 0.15
 	refl_cam.far = 140.0
 	refl_vp.add_child(refl_cam)
@@ -398,10 +481,84 @@ func _load_tex(fname: String) -> Texture2D:
 	return load("res://assets/textures/" + fname) as Texture2D
 
 
+func _get_current_water_tier() -> float:
+	if not high_quality:
+		return 0.0
+	return float(profile.water_tier) if profile else 2.0
+
+
+func _get_initial_boat_pos() -> Vector3:
+	if boat_root:
+		return boat_root.global_position
+	var bo: Array = meta.get("boat_origin", [-2.8, water_y, -31.2])
+	return Vector3(float(bo[0]), float(bo[1]), float(bo[2]))
+
+
+func _update_water_boat_pos() -> void:
+	if water_mats.is_empty():
+		return
+	var bp := _get_initial_boat_pos()
+	for wm in water_mats:
+		wm.set_shader_parameter("boat_pos", bp)
+
+
+func _make_pbr_ao_mat(pbr_ao_sh: Shader, kind: String) -> ShaderMaterial:
+	var pm := ShaderMaterial.new()
+	pm.shader = pbr_ao_sh
+	var is_roof := 0.0
+	var is_paving := 0.0
+	if kind == "roof":
+		pm.set_shader_parameter("albedo_tex", _load_tex("roof_tile_albedo.jpg"))
+		pm.set_shader_parameter("normal_tex", _load_tex("roof_tile_nor.jpg"))
+		pm.set_shader_parameter("arm_tex", _load_tex("roof_tile_arm.jpg"))
+		pm.set_shader_parameter("has_normal", 1.0)
+		pm.set_shader_parameter("has_arm", 1.0)
+		is_roof = 1.0
+	elif kind == "paving":
+		pm.set_shader_parameter("albedo_tex", _load_tex("paving_bluestone_albedo.jpg"))
+		pm.set_shader_parameter("normal_tex", _load_tex("paving_bluestone_nor.jpg"))
+		pm.set_shader_parameter("arm_tex", _load_tex("paving_bluestone_arm.jpg"))
+		pm.set_shader_parameter("has_normal", 1.0)
+		pm.set_shader_parameter("has_arm", 1.0)
+		is_paving = 1.0
+	elif kind == "stone":
+		pm.set_shader_parameter("albedo_tex", _load_tex("stone_moss_albedo.jpg"))
+		pm.set_shader_parameter("normal_tex", _load_tex("stone_moss_nor.jpg"))
+		pm.set_shader_parameter("arm_tex", _load_tex("stone_moss_arm.jpg"))
+		pm.set_shader_parameter("has_normal", 1.0)
+		pm.set_shader_parameter("has_arm", 1.0)
+	elif kind == "wood_dark":
+		pm.set_shader_parameter("albedo_tex", _load_tex("wood_dark_albedo.jpg"))
+		pm.set_shader_parameter("normal_tex", _load_tex("wood_dark_nor.jpg"))
+		pm.set_shader_parameter("arm_tex", _load_tex("wood_dark_arm.jpg"))
+		pm.set_shader_parameter("has_normal", 1.0)
+		pm.set_shader_parameter("has_arm", 1.0)
+		pm.set_shader_parameter("normal_scale", 0.55)
+	elif kind == "wood_warm":
+		pm.set_shader_parameter("albedo_tex", _load_tex("wood_warm_albedo.jpg"))
+		pm.set_shader_parameter("normal_tex", _load_tex("wood_dark_nor.jpg"))
+		pm.set_shader_parameter("has_normal", 1.0)
+		pm.set_shader_parameter("has_arm", 0.0)
+		pm.set_shader_parameter("base_rough", 0.62)
+		pm.set_shader_parameter("normal_scale", 0.50)
+	elif kind == "bark":
+		pm.set_shader_parameter("albedo_tex", _load_tex("wood_bark_albedo.jpg"))
+		pm.set_shader_parameter("normal_tex", _load_tex("wood_bark_nor.jpg"))
+		pm.set_shader_parameter("has_normal", 1.0)
+		pm.set_shader_parameter("has_arm", 0.0)
+		pm.set_shader_parameter("base_rough", 0.92)
+	pm.set_shader_parameter("is_roof", is_roof)
+	pm.set_shader_parameter("is_paving", is_paving)
+	return pm
+
+
 func _traverse_patch(node: Node, water_sh: Shader, wall_sh: Shader, pbr_ao_sh: Shader, sway_sh: Shader, spots_vec2: PackedVector2Array) -> void:
 	if node.name == "Boat_Awning_Root":
 		boat_root = node as Node3D
 		boat_base_y = boat_root.position.y
+		boat_yaw = boat_root.rotation.y
+	elif node.name == "Prop_WindChime":
+		chime_node = node as Node3D
 
 	if node is MeshInstance3D:
 		var mi := node as MeshInstance3D
@@ -415,13 +572,15 @@ func _traverse_patch(node: Node, water_sh: Shader, wall_sh: Shader, pbr_ao_sh: S
 			wm.set_shader_parameter("ripple_scale", 0.95 if nm == "Water_Pond" else 1.35)
 			wm.set_shader_parameter("purple_spots", spots_vec2)
 			wm.set_shader_parameter("use_planar", 1.0 if high_quality else 0.0)
+			wm.set_shader_parameter("quality_tier", _get_current_water_tier())
+			wm.set_shader_parameter("boat_pos", _get_initial_boat_pos())
 			wm.set_shader_parameter("reflection_tex", refl_vp.get_texture())
 			mi.material_override = wm
-			mi.layers = 2  # hidden from planar reflection camera!
+			mi.layers = 2
 			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			water_mats.append(wm)
 
-		elif nm == "Town_Plaster" or nm == "Town_PlasterAged":
+		elif nm == "Town_Plaster" or nm == "Town_PlasterAged" or nm == "Env_Sky_Plaster":
 			var sm := ShaderMaterial.new()
 			sm.shader = wall_sh
 			var aged := (nm == "Town_PlasterAged")
@@ -430,53 +589,28 @@ func _traverse_patch(node: Node, water_sh: Shader, wall_sh: Shader, pbr_ao_sh: S
 			sm.set_shader_parameter("arm_tex", _load_tex("plaster_huizhou_arm.jpg"))
 			sm.set_shader_parameter("is_aged", 1.0 if aged else 0.0)
 			mi.material_override = sm
+			if nm == "Env_Sky_Plaster":
+				mi.layers = 1
+				mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			wall_mats.append(sm)
 
-		elif nm in ["Town_Roof", "Town_Paving", "Town_Stone", "Town_WoodDark", "Town_WoodWarm", "Town_Bark", "Boat_Hull"]:
-			var pm := ShaderMaterial.new()
-			pm.shader = pbr_ao_sh
-			var is_roof := 0.0
-			if nm == "Town_Roof":
-				pm.set_shader_parameter("albedo_tex", _load_tex("roof_tile_albedo.jpg"))
-				pm.set_shader_parameter("normal_tex", _load_tex("roof_tile_nor.jpg"))
-				pm.set_shader_parameter("arm_tex", _load_tex("roof_tile_arm.jpg"))
-				pm.set_shader_parameter("has_normal", 1.0)
-				pm.set_shader_parameter("has_arm", 1.0)
-				is_roof = 1.0
+		elif nm in ["Town_Roof", "Town_Paving", "Town_Stone", "Town_WoodDark", "Town_WoodWarm", "Town_Bark", "Boat_Hull", "Env_Sky_Roof", "Env_Sky_WoodDark"]:
+			var kind := "wood_dark"
+			if nm == "Town_Roof" or nm == "Env_Sky_Roof":
+				kind = "roof"
 			elif nm == "Town_Paving":
-				pm.set_shader_parameter("albedo_tex", _load_tex("paving_bluestone_albedo.jpg"))
-				pm.set_shader_parameter("normal_tex", _load_tex("paving_bluestone_nor.jpg"))
-				pm.set_shader_parameter("arm_tex", _load_tex("paving_bluestone_arm.jpg"))
-				pm.set_shader_parameter("has_normal", 1.0)
-				pm.set_shader_parameter("has_arm", 1.0)
+				kind = "paving"
 			elif nm == "Town_Stone":
-				pm.set_shader_parameter("albedo_tex", _load_tex("stone_moss_albedo.jpg"))
-				pm.set_shader_parameter("normal_tex", _load_tex("stone_moss_nor.jpg"))
-				pm.set_shader_parameter("arm_tex", _load_tex("stone_moss_arm.jpg"))
-				pm.set_shader_parameter("has_normal", 1.0)
-				pm.set_shader_parameter("has_arm", 1.0)
-			elif nm == "Town_WoodDark" or nm == "Boat_Hull":
-				pm.set_shader_parameter("albedo_tex", _load_tex("wood_dark_albedo.jpg"))
-				pm.set_shader_parameter("normal_tex", _load_tex("wood_dark_nor.jpg"))
-				pm.set_shader_parameter("arm_tex", _load_tex("wood_dark_arm.jpg"))
-				pm.set_shader_parameter("has_normal", 1.0)
-				pm.set_shader_parameter("has_arm", 1.0)
-				pm.set_shader_parameter("normal_scale", 0.55)
+				kind = "stone"
 			elif nm == "Town_WoodWarm":
-				pm.set_shader_parameter("albedo_tex", _load_tex("wood_warm_albedo.jpg"))
-				pm.set_shader_parameter("normal_tex", _load_tex("wood_dark_nor.jpg"))
-				pm.set_shader_parameter("has_normal", 1.0)
-				pm.set_shader_parameter("has_arm", 0.0)
-				pm.set_shader_parameter("base_rough", 0.62)
-				pm.set_shader_parameter("normal_scale", 0.50)
+				kind = "wood_warm"
 			elif nm == "Town_Bark":
-				pm.set_shader_parameter("albedo_tex", _load_tex("wood_bark_albedo.jpg"))
-				pm.set_shader_parameter("normal_tex", _load_tex("wood_bark_nor.jpg"))
-				pm.set_shader_parameter("has_normal", 1.0)
-				pm.set_shader_parameter("has_arm", 0.0)
-				pm.set_shader_parameter("base_rough", 0.92)
-			pm.set_shader_parameter("is_roof", is_roof)
+				kind = "bark"
+			var pm := _make_pbr_ao_mat(pbr_ao_sh, kind)
 			mi.material_override = pm
+			if nm.begins_with("Env_Sky_"):
+				mi.layers = 1
+				mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			wall_mats.append(pm)
 
 		elif nm in ["Foliage_Willow", "Foliage_Leaves", "Foliage_FlowersRed", "Foliage_LotusLeaves", "Foliage_Ivy"]:
@@ -522,9 +656,11 @@ func _traverse_patch(node: Node, water_sh: Shader, wall_sh: Shader, pbr_ao_sh: S
 				bm.vertex_color_use_as_albedo = false
 				mi.material_override = bm
 				if nm == "Town_Soil":
-					mi.layers = 2  # keep sub-water bed out of refl_cam (cull_mask=1) so reflections are unoccluded!
+					mi.layers = 2
 					mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-				elif nm == "Env_DistantTown":
+				elif nm == "Props_DetailStone":
+					mi.layers = 4  # hidden from planar reflection pass
+				elif nm == "Env_DistantTown" or nm.begins_with("Env_Sky_"):
 					mi.layers = 1
 					mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 				elif nm == "Env_DistantHills":
@@ -554,17 +690,17 @@ func _traverse_patch(node: Node, water_sh: Shader, wall_sh: Shader, pbr_ao_sh: S
 				elif nm == "Town_Ceramic":
 					bm.roughness = 0.12
 					bm.metallic = 0.12
-				elif nm == "Town_LED_Amber" or nm == "Town_LED_White" or nm == "Town_WindowGlow" \
+				elif nm == "Town_LED_Amber" or nm == "Town_LED_White" or nm == "Town_WindowGlow" or nm == "Env_Sky_WindowGlow" \
 						or nm == "Town_LanternRed" or nm == "Town_LanternAmber" or nm == "Town_CarpLantern" \
 						or nm == "Town_PondUplight" or nm.begins_with("Sign_") or nm == "Town_Persimmons" \
 						or nm == "Boat_Lantern":
+					if nm == "Town_Persimmons":
+						mi.layers = 4  # hidden from planar reflection pass
 					bm.emission_enabled = true
 					var base_e := 1.25
-					if nm == "Town_LED_Amber":
+					if nm == "Town_LED_Amber" or nm == "Town_LED_White":
 						base_e = 1.45
-					elif nm == "Town_LED_White":
-						base_e = 1.45
-					elif nm == "Town_WindowGlow":
+					elif nm == "Town_WindowGlow" or nm == "Env_Sky_WindowGlow":
 						base_e = 1.20
 					elif nm == "Town_PondUplight":
 						base_e = 2.0
@@ -581,27 +717,251 @@ func _traverse_patch(node: Node, water_sh: Shader, wall_sh: Shader, pbr_ao_sh: S
 
 
 func _build_colliders() -> void:
+	# Walkable decks grouped by surface metadata for surface-aware footsteps (no flat 110x110 slab!)
+	var deck_bodies: Dictionary = {}
+	var decks: Array = meta.get("walk_decks", [])
+	for d in decks:
+		var surf := str(d.get("surface", "stone"))
+		if surf not in ["stone", "wood", "bridge"]:
+			surf = "stone"
+		var db: StaticBody3D
+		if deck_bodies.has(surf):
+			db = deck_bodies[surf] as StaticBody3D
+		else:
+			db = StaticBody3D.new()
+			db.name = "WalkDeck_" + surf
+			db.collision_layer = 1
+			db.collision_mask = 0
+			db.set_meta("surface", surf)
+			add_child(db)
+			deck_bodies[surf] = db
+		var cv: Array = d.get("c", [0, 0, 0])
+		var sv: Array = d.get("s", [1, 0.3, 1])
+		var rz := float(d.get("rz", 0.0))
+		_add_box_col(db, Vector3(float(cv[0]), float(cv[1]), float(cv[2])), Vector3(float(sv[0]), float(sv[1]), float(sv[2])), rz)
+
+	# Safety fallback if an old town_meta.json without walk_decks is ever encountered
+	if decks.is_empty():
+		var fb := StaticBody3D.new()
+		fb.name = "WalkDeck_fallback"
+		fb.collision_layer = 1
+		fb.collision_mask = 0
+		fb.set_meta("surface", "stone")
+		add_child(fb)
+		_add_box_col(fb, Vector3(-2.0, -0.5, -10.0), Vector3(110.0, 1.0, 110.0))
+
 	var body := StaticBody3D.new()
 	body.name = "WorldColliders"
+	body.collision_layer = 1
+	body.collision_mask = 0
+	body.set_meta("surface", "stone")
 	add_child(body)
-	_add_box_col(body, Vector3(-2.0, -0.5, -10.0), Vector3(110.0, 1.0, 110.0))
 	for c in meta.get("colliders", []):
 		var cv: Array = c.get("c", [0, 0, 0])
 		var sv: Array = c.get("s", [1, 1, 1])
-		_add_box_col(body, Vector3(cv[0], cv[1], cv[2]), Vector3(sv[0], sv[1], sv[2]))
+		var rz := float(c.get("rz", 0.0))
+		_add_box_col(body, Vector3(float(cv[0]), float(cv[1]), float(cv[2])), Vector3(float(sv[0]), float(sv[1]), float(sv[2])), rz)
+	# Safety perimeter walls
 	_add_box_col(body, Vector3(0.0, 3.0, 26.0), Vector3(52.0, 6.0, 1.0))
 	_add_box_col(body, Vector3(0.0, 3.0, -45.5), Vector3(52.0, 6.0, 1.0))
 	_add_box_col(body, Vector3(-25.0, 3.0, -10.0), Vector3(1.0, 6.0, 74.0))
 	_add_box_col(body, Vector3(18.0, 3.0, -10.0), Vector3(1.0, 6.0, 74.0))
 
 
-func _add_box_col(parent: StaticBody3D, pos: Vector3, sz: Vector3) -> void:
+func _add_box_col(parent: Node3D, pos: Vector3, sz: Vector3, rot_z: float = 0.0) -> CollisionShape3D:
 	var cs := CollisionShape3D.new()
 	var sh := BoxShape3D.new()
 	sh.size = sz
 	cs.shape = sh
 	cs.position = pos
+	if absf(rot_z) > 1e-4:
+		cs.rotation.z = rot_z
 	parent.add_child(cs)
+	return cs
+
+
+func _setup_doors_and_interactables() -> void:
+	doors.clear()
+	interactables.clear()
+	boat_interact_body = null
+	boat_interact_idx = -1
+
+	# 1. Hinged Doors from town_meta.json (solid layer 1 + interactable layer 8)
+	if town_root:
+		for d in meta.get("doors", []):
+			var dname := str(d.get("name", ""))
+			if dname.is_empty():
+				continue
+			var dnode := town_root.find_child(dname, true, false) as Node3D
+			if dnode == null:
+				push_warning("Door node missing in GLB: " + dname)
+				continue
+			var lo: Array = d.get("leaf_offset", [0.0, 1.2, 0.0])
+			var ls: Array = d.get("leaf_size", [0.08, 2.4, 1.0])
+			var dbody := StaticBody3D.new()
+			dbody.name = dname + "_Col"
+			dbody.collision_layer = 1 | 8
+			dbody.collision_mask = 0
+			dbody.set_meta("surface", "wood")
+			_add_box_col(dbody, Vector3(float(lo[0]), float(lo[1]), float(lo[2])), Vector3(float(ls[0]), float(ls[1]), float(ls[2])))
+			dnode.add_child(dbody)
+
+			var closed := bool(d.get("closed_by_default", true))
+			var base_yaw := dnode.rotation.y
+			var open_rad := deg_to_rad(float(d.get("open_angle_deg", -92.0)))
+			var is_open := not closed
+			if is_open:
+				dnode.rotation.y = base_yaw + open_rad
+
+			var door_idx := doors.size()
+			var label := str(d.get("label", dname))
+			var piv_arr: Array = d.get("pivot", [dnode.global_position.x, dnode.global_position.y, dnode.global_position.z])
+			var leaf_world := Vector3(float(piv_arr[0]) + float(lo[0]), float(piv_arr[1]) + float(lo[1]), float(piv_arr[2]) + float(lo[2]))
+
+			var iidx := interactables.size()
+			dbody.set_meta("interact_idx", iidx)
+			interactables.append({
+				"kind": "door",
+				"label": label,
+				"pos": leaf_world,
+				"door_idx": door_idx,
+				"body": dbody,
+			})
+			doors.append({
+				"name": dname,
+				"label": label,
+				"node": dnode,
+				"body": dbody,
+				"pivot": Vector3(float(piv_arr[0]), float(piv_arr[1]), float(piv_arr[2])),
+				"pos_xz": [leaf_world.x, leaf_world.z],
+				"base_yaw": base_yaw,
+				"open_rad": open_rad,
+				"is_open": is_open,
+				"tween": null,
+				"interact_idx": iidx,
+			})
+
+	# 2. World interactables (seat, lantern, board, chime, boat)
+	var has_boat_entry := false
+	for item in meta.get("interactables", []):
+		var kind := str(item.get("kind", ""))
+		var label := str(item.get("label", kind))
+		var pa: Array = item.get("pos", [0.0, 0.5, 0.0])
+		var pos := Vector3(float(pa[0]), float(pa[1]), float(pa[2]))
+		var iidx := interactables.size()
+
+		var tb := StaticBody3D.new()
+		tb.name = "Interact_%s_%d" % [kind, iidx]
+		tb.collision_layer = 8
+		tb.collision_mask = 0
+		tb.set_meta("interact_idx", iidx)
+
+		var cs := CollisionShape3D.new()
+		if kind == "seat":
+			var sh := BoxShape3D.new()
+			sh.size = Vector3(1.0, 0.9, 1.0)
+			cs.shape = sh
+			tb.position = pos + Vector3(0.0, 0.45, 0.0)
+		elif kind == "lantern":
+			var sh := SphereShape3D.new()
+			sh.radius = 0.52
+			cs.shape = sh
+			tb.position = pos
+		elif kind == "board":
+			var sh := BoxShape3D.new()
+			sh.size = Vector3(1.15, 1.5, 0.7)
+			cs.shape = sh
+			tb.position = pos + Vector3(0.0, 0.55, 0.0)
+		elif kind == "chime":
+			var sh := SphereShape3D.new()
+			sh.radius = 0.65
+			cs.shape = sh
+			tb.position = pos
+		elif kind == "boat":
+			var sh := BoxShape3D.new()
+			sh.size = Vector3(2.8, 2.0, 4.4)
+			cs.shape = sh
+			tb.position = boat_root.global_position + Vector3(0.0, 0.85, 0.0) if boat_root else pos
+			boat_interact_body = tb
+			boat_interact_idx = iidx
+			has_boat_entry = true
+		else:
+			var sh := SphereShape3D.new()
+			sh.radius = 0.6
+			cs.shape = sh
+			tb.position = pos
+
+		tb.add_child(cs)
+		add_child(tb)
+
+		var rec: Dictionary = {
+			"kind": kind,
+			"label": label,
+			"pos": pos,
+			"yaw_deg": float(item.get("sit_yaw_deg", item.get("yaw_deg", 0.0))),
+			"title": str(item.get("title", label)),
+			"body_text": str(item.get("body", "")),
+			"body": tb,
+		}
+		if kind == "seat":
+			var spa: Array = item.get("sit_pos", pa)
+			rec["sit_pos"] = Vector3(float(spa[0]), float(spa[1]), float(spa[2]))
+		if kind == "lantern":
+			var lit := bool(item.get("on_by_default", false))
+			var col_arr: Array = item.get("color", [1.0, 0.66, 0.24])
+			var lcol := Color(float(col_arr[0]), float(col_arr[1]), float(col_arr[2]))
+			var orb := MeshInstance3D.new()
+			var sph := SphereMesh.new()
+			sph.radius = 0.14
+			sph.height = 0.30
+			var lmat := StandardMaterial3D.new()
+			lmat.albedo_color = lcol if lit else lcol * 0.42
+			lmat.emission_enabled = true
+			lmat.emission = lcol
+			lmat.emission_energy_multiplier = 2.2 if lit else 0.12
+			lmat.roughness = 0.48
+			sph.material = lmat
+			orb.mesh = sph
+			orb.position = pos
+			add_child(orb)
+			# GLES3 caps 8 OmniLights/mesh; keep toggleable lantern light off by default unless interacted
+			var ol := OmniLight3D.new()
+			ol.position = pos
+			ol.light_color = lcol
+			ol.light_energy = 1.45
+			ol.omni_range = clampf(float(item.get("range", 5.2)), 3.0, 8.5)
+			ol.omni_attenuation = 1.5
+			ol.shadow_enabled = false
+			ol.visible = lit and high_quality
+			add_child(ol)
+			rec["lit"] = lit
+			rec["lantern_mat"] = lmat
+			rec["lantern_light"] = ol
+		interactables.append(rec)
+
+	# Guarantee a rideable boat trigger exists near boat_root even if omitted in meta
+	if boat_root and not has_boat_entry:
+		var bi := interactables.size()
+		var btb := StaticBody3D.new()
+		btb.name = "Interact_boat_auto"
+		btb.collision_layer = 8
+		btb.collision_mask = 0
+		btb.set_meta("interact_idx", bi)
+		var bcs := CollisionShape3D.new()
+		var bsh := BoxShape3D.new()
+		bsh.size = Vector3(2.8, 2.0, 4.4)
+		bcs.shape = bsh
+		btb.position = boat_root.global_position + Vector3(0.0, 0.85, 0.0)
+		btb.add_child(bcs)
+		add_child(btb)
+		boat_interact_body = btb
+		boat_interact_idx = bi
+		interactables.append({
+			"kind": "boat",
+			"label": "Thuyền 乌篷船",
+			"pos": boat_root.global_position,
+			"body": btb,
+		})
 
 
 func _build_warm_lights() -> void:
@@ -627,7 +987,6 @@ func _build_warm_lights() -> void:
 
 
 func _build_ambient_particles() -> void:
-	# 1) Golden drifting fireflies / dusk motes
 	fireflies = GPUParticles3D.new()
 	fireflies.name = "FireflyMotes"
 	fireflies.amount = profile.firefly_count if profile else 54
@@ -657,7 +1016,6 @@ func _build_ambient_particles() -> void:
 	fireflies.draw_pass_1 = q
 	add_child(fireflies)
 
-	# 2) Subtle drifting red/rose flower petals localized cleanly in the persimmon courtyard
 	petals = GPUParticles3D.new()
 	petals.name = "FallingPetals"
 	petals.amount = profile.petal_count if profile else 28
@@ -689,94 +1047,25 @@ func _build_ambient_particles() -> void:
 func _build_player_and_camera() -> void:
 	player = CharacterBody3D.new()
 	player.name = "Player"
-	var sp: Array = meta.get("spawn_1p", [4.4, 0.1, 18.0])
-	player.position = Vector3(sp[0], 0.05, sp[2])
+	player.collision_layer = 2
+	player.collision_mask = 1
+	player.floor_snap_length = 0.38
+	player.floor_max_angle = deg_to_rad(46.0)
+	player.safe_margin = 0.015
+
+	var sp: Array = meta.get("spawn_1p", [4.4, 0.05, 18.0])
+	player.position = Vector3(float(sp[0]), maxf(float(sp[1]), 0.05), float(sp[2]))
 	cam_yaw = deg_to_rad(float(meta.get("spawn_yaw_deg", 22.0)))
 
-	var col := CollisionShape3D.new()
-	var cap := CapsuleShape3D.new()
-	cap.radius = 0.35
-	cap.height = 1.65
-	col.shape = cap
-	col.position = Vector3(0, 0.85, 0)
-	player.add_child(col)
+	player_col = CollisionShape3D.new()
+	player_cap = CapsuleShape3D.new()
+	player_cap.radius = 0.35
+	player_cap.height = STAND_HEIGHT
+	player_col.shape = player_cap
+	player_col.position = Vector3(0.0, STAND_COL_Y, 0.0)
+	player.add_child(player_col)
 
-	player_visual = Node3D.new()
-	player_visual.name = "TravelerAvatar"
-	var robe_mat := StandardMaterial3D.new()
-	robe_mat.albedo_color = Color(0.16, 0.22, 0.34)
-	robe_mat.roughness = 0.88
-	var sash_mat := StandardMaterial3D.new()
-	sash_mat.albedo_color = Color(0.84, 0.28, 0.22)
-	var hat_mat := StandardMaterial3D.new()
-	hat_mat.albedo_color = Color(0.76, 0.62, 0.36)
-	hat_mat.roughness = 0.85
-	var skin_mat := StandardMaterial3D.new()
-	skin_mat.albedo_color = Color(0.86, 0.72, 0.60)
-	var lantern_mat := StandardMaterial3D.new()
-	lantern_mat.albedo_color = Color(1.0, 0.74, 0.30)
-	lantern_mat.emission_enabled = true
-	lantern_mat.emission = Color(1.0, 0.56, 0.14)
-	lantern_mat.emission_energy_multiplier = 2.4
-
-	var body_m := MeshInstance3D.new()
-	var body_c := CylinderMesh.new()
-	body_c.top_radius = 0.19
-	body_c.bottom_radius = 0.30
-	body_c.height = 1.15
-	body_c.radial_segments = 14
-	body_c.material = robe_mat
-	body_m.mesh = body_c
-	body_m.position = Vector3(0, 0.62, 0)
-	player_visual.add_child(body_m)
-
-	var sash_m := MeshInstance3D.new()
-	var sash_c := CylinderMesh.new()
-	sash_c.top_radius = 0.23
-	sash_c.bottom_radius = 0.24
-	sash_c.height = 0.14
-	sash_c.material = sash_mat
-	sash_m.mesh = sash_c
-	sash_m.position = Vector3(0, 0.82, 0)
-	player_visual.add_child(sash_m)
-
-	var head_m := MeshInstance3D.new()
-	var head_s := SphereMesh.new()
-	head_s.radius = 0.15
-	head_s.height = 0.30
-	head_s.material = skin_mat
-	head_m.mesh = head_s
-	head_m.position = Vector3(0, 1.36, 0)
-	player_visual.add_child(head_m)
-
-	var hat_m := MeshInstance3D.new()
-	var hat_c := CylinderMesh.new()
-	hat_c.top_radius = 0.03
-	hat_c.bottom_radius = 0.42
-	hat_c.height = 0.18
-	hat_c.radial_segments = 18
-	hat_c.material = hat_mat
-	hat_m.mesh = hat_c
-	hat_m.position = Vector3(0, 1.54, 0)
-	player_visual.add_child(hat_m)
-
-	var lamp_m := MeshInstance3D.new()
-	var lamp_s := SphereMesh.new()
-	lamp_s.radius = 0.10
-	lamp_s.height = 0.22
-	lamp_s.material = lantern_mat
-	lamp_m.mesh = lamp_s
-	lamp_m.position = Vector3(0.42, 0.96, -0.34)
-	player_visual.add_child(lamp_m)
-
-	player_lantern_light = OmniLight3D.new()
-	player_lantern_light.position = Vector3(0.42, 1.0, -0.34)
-	player_lantern_light.light_color = Color(1.0, 0.66, 0.26)
-	player_lantern_light.light_energy = 1.0
-	player_lantern_light.omni_range = 5.5
-	player_lantern_light.shadow_enabled = false
-	player_visual.add_child(player_lantern_light)
-
+	player_visual = _build_stylized_traveler()
 	player.add_child(player_visual)
 	add_child(player)
 
@@ -784,22 +1073,258 @@ func _build_player_and_camera() -> void:
 	camera.fov = 56.0
 	camera.near = 0.12
 	camera.far = 180.0
+	camera.cull_mask = 1 | 2 | 4
 	add_child(camera)
 
 
+func _build_stylized_traveler() -> Node3D:
+	var root_n := Node3D.new()
+	root_n.name = "TravelerAvatar"
+
+	var robe_mat := StandardMaterial3D.new()
+	robe_mat.albedo_color = Color(0.13, 0.19, 0.32)  # deep indigo Hanfu
+	robe_mat.roughness = 0.86
+	var cape_mat := StandardMaterial3D.new()
+	cape_mat.albedo_color = Color(0.10, 0.14, 0.24)  # darker slate shoulder capelet
+	cape_mat.roughness = 0.82
+	var crimson_mat := StandardMaterial3D.new()
+	crimson_mat.albedo_color = Color(0.78, 0.20, 0.20)  # Huizhou lacquer red trim/sash
+	crimson_mat.roughness = 0.68
+	var ivory_mat := StandardMaterial3D.new()
+	ivory_mat.albedo_color = Color(0.92, 0.88, 0.78)  # inner collar
+	ivory_mat.roughness = 0.78
+	var hat_mat := StandardMaterial3D.new()
+	hat_mat.albedo_color = Color(0.76, 0.60, 0.34)  # woven bamboo
+	hat_mat.roughness = 0.84
+	var hat_band_mat := StandardMaterial3D.new()
+	hat_band_mat.albedo_color = Color(0.22, 0.16, 0.12)
+	hat_band_mat.roughness = 0.75
+	var skin_mat := StandardMaterial3D.new()
+	skin_mat.albedo_color = Color(0.88, 0.74, 0.62)
+	skin_mat.roughness = 0.72
+	var hair_mat := StandardMaterial3D.new()
+	hair_mat.albedo_color = Color(0.10, 0.09, 0.10)
+	hair_mat.roughness = 0.85
+	var boot_mat := StandardMaterial3D.new()
+	boot_mat.albedo_color = Color(0.12, 0.11, 0.12)
+	boot_mat.roughness = 0.80
+	var lantern_mat := StandardMaterial3D.new()
+	lantern_mat.albedo_color = Color(1.0, 0.76, 0.34)
+	lantern_mat.emission_enabled = true
+	lantern_mat.emission = Color(1.0, 0.54, 0.14)
+	lantern_mat.emission_energy_multiplier = 2.4
+
+	# Legs (pivoted at hips for swing)
+	avatar_leg_l = Node3D.new()
+	avatar_leg_l.position = Vector3(-0.10, 0.52, 0.0)
+	root_n.add_child(avatar_leg_l)
+	avatar_leg_r = Node3D.new()
+	avatar_leg_r.position = Vector3(0.10, 0.52, 0.0)
+	root_n.add_child(avatar_leg_r)
+	for leg_pivot in [avatar_leg_l, avatar_leg_r]:
+		var leg_m := _mk_cyl(0.068, 0.056, 0.42, 10, robe_mat)
+		leg_m.position = Vector3(0.0, -0.21, 0.0)
+		leg_pivot.add_child(leg_m)
+		var boot_m := _mk_box(Vector3(0.105, 0.09, 0.18), boot_mat)
+		boot_m.position = Vector3(0.0, -0.46, -0.03)
+		leg_pivot.add_child(boot_m)
+
+	# Flowing layered Hanfu robe skirt & torso
+	var skirt := _mk_cyl(0.19, 0.32, 0.74, 16, robe_mat)
+	skirt.position = Vector3(0.0, 0.48, 0.0)
+	root_n.add_child(skirt)
+	var skirt_hem := _mk_cyl(0.305, 0.328, 0.07, 16, crimson_mat)
+	skirt_hem.position = Vector3(0.0, 0.14, 0.0)
+	root_n.add_child(skirt_hem)
+
+	var torso := _mk_cyl(0.20, 0.18, 0.44, 14, robe_mat)
+	torso.position = Vector3(0.0, 1.03, 0.0)
+	root_n.add_child(torso)
+
+	# Inner ivory collar & crimson crossed Hanfu lapel (facing -Z forward)
+	var collar_in := _mk_cyl(0.11, 0.13, 0.06, 12, ivory_mat)
+	collar_in.position = Vector3(0.0, 1.24, 0.0)
+	root_n.add_child(collar_in)
+	var lapel_l := _mk_box(Vector3(0.055, 0.30, 0.025), crimson_mat)
+	lapel_l.position = Vector3(-0.045, 1.11, -0.175)
+	lapel_l.rotation = Vector3(0.0, 0.0, -0.46)
+	root_n.add_child(lapel_l)
+	var lapel_r := _mk_box(Vector3(0.055, 0.30, 0.025), crimson_mat)
+	lapel_r.position = Vector3(0.045, 1.11, -0.18)
+	lapel_r.rotation = Vector3(0.0, 0.0, 0.46)
+	root_n.add_child(lapel_r)
+
+	# Waist sash + bow knot + hanging crimson tassel
+	var sash := _mk_cyl(0.205, 0.212, 0.13, 16, crimson_mat)
+	sash.position = Vector3(0.0, 0.84, 0.0)
+	root_n.add_child(sash)
+	var knot := _mk_box(Vector3(0.14, 0.09, 0.06), crimson_mat)
+	knot.position = Vector3(0.0, 0.84, -0.205)
+	root_n.add_child(knot)
+	avatar_tassel = Node3D.new()
+	avatar_tassel.position = Vector3(-0.06, 0.80, -0.215)
+	root_n.add_child(avatar_tassel)
+	var t_cord := _mk_cyl(0.012, 0.012, 0.26, 6, crimson_mat)
+	t_cord.position = Vector3(0.0, -0.13, 0.0)
+	avatar_tassel.add_child(t_cord)
+	var t_tip := _mk_cyl(0.024, 0.036, 0.10, 8, hat_mat)
+	t_tip.position = Vector3(0.0, -0.28, 0.0)
+	avatar_tassel.add_child(t_tip)
+
+	# Shoulder capelet (云肩)
+	var cape := _mk_cyl(0.15, 0.33, 0.14, 16, cape_mat)
+	cape.position = Vector3(0.0, 1.19, 0.0)
+	root_n.add_child(cape)
+	var cape_trim := _mk_cyl(0.325, 0.338, 0.028, 16, crimson_mat)
+	cape_trim.position = Vector3(0.0, 1.125, 0.0)
+	root_n.add_child(cape_trim)
+
+	# Left & Right wide-sleeve Hanfu arms (pivoted at shoulders)
+	avatar_arm_l = Node3D.new()
+	avatar_arm_l.position = Vector3(-0.24, 1.18, 0.0)
+	root_n.add_child(avatar_arm_l)
+	var sl_l := _mk_cyl(0.065, 0.092, 0.42, 10, robe_mat)
+	sl_l.position = Vector3(-0.02, -0.20, 0.0)
+	avatar_arm_l.add_child(sl_l)
+	var cuff_l := _mk_cyl(0.090, 0.094, 0.045, 10, crimson_mat)
+	cuff_l.position = Vector3(-0.02, -0.39, 0.0)
+	avatar_arm_l.add_child(cuff_l)
+
+	avatar_arm_r = Node3D.new()
+	avatar_arm_r.position = Vector3(0.24, 1.18, 0.0)
+	root_n.add_child(avatar_arm_r)
+	var sl_r := _mk_cyl(0.065, 0.092, 0.40, 10, robe_mat)
+	sl_r.position = Vector3(0.03, -0.18, -0.09)
+	sl_r.rotation = Vector3(-0.52, 0.0, 0.0)
+	avatar_arm_r.add_child(sl_r)
+	var cuff_r := _mk_cyl(0.090, 0.094, 0.045, 10, crimson_mat)
+	cuff_r.position = Vector3(0.03, -0.33, -0.19)
+	cuff_r.rotation = Vector3(-0.52, 0.0, 0.0)
+	avatar_arm_r.add_child(cuff_r)
+	var rod := _mk_cyl(0.012, 0.010, 0.36, 6, hat_band_mat)
+	rod.position = Vector3(0.09, -0.32, -0.31)
+	rod.rotation = Vector3(1.15, 0.0, -0.22)
+	avatar_arm_r.add_child(rod)
+
+	# Swinging glowing paper lantern hung from right-hand rod tip
+	avatar_lantern_pivot = Node3D.new()
+	avatar_lantern_pivot.position = Vector3(0.14, -0.26, -0.46)
+	avatar_arm_r.add_child(avatar_lantern_pivot)
+	var l_cord := _mk_cyl(0.008, 0.008, 0.14, 6, hat_band_mat)
+	l_cord.position = Vector3(0.0, -0.07, 0.0)
+	avatar_lantern_pivot.add_child(l_cord)
+	var lamp_body := _mk_cyl(0.088, 0.088, 0.18, 12, lantern_mat)
+	lamp_body.position = Vector3(0.0, -0.20, 0.0)
+	avatar_lantern_pivot.add_child(lamp_body)
+	var l_cap_t := _mk_cyl(0.058, 0.068, 0.035, 10, hat_band_mat)
+	l_cap_t.position = Vector3(0.0, -0.10, 0.0)
+	avatar_lantern_pivot.add_child(l_cap_t)
+	var l_cap_b := _mk_cyl(0.064, 0.054, 0.030, 10, hat_band_mat)
+	l_cap_b.position = Vector3(0.0, -0.295, 0.0)
+	avatar_lantern_pivot.add_child(l_cap_b)
+	var l_tas := _mk_cyl(0.014, 0.022, 0.09, 6, crimson_mat)
+	l_tas.position = Vector3(0.0, -0.35, 0.0)
+	avatar_lantern_pivot.add_child(l_tas)
+
+	player_lantern_light = OmniLight3D.new()
+	player_lantern_light.position = Vector3(0.0, -0.20, 0.0)
+	player_lantern_light.light_color = Color(1.0, 0.66, 0.26)
+	player_lantern_light.light_energy = 1.0
+	player_lantern_light.omni_range = 5.5
+	player_lantern_light.shadow_enabled = false
+	avatar_lantern_pivot.add_child(player_lantern_light)
+
+	# Head + dark hair bun + wide bamboo Douli hat with dark rim band & top finial
+	var neck := _mk_cyl(0.065, 0.072, 0.08, 10, skin_mat)
+	neck.position = Vector3(0.0, 1.27, 0.0)
+	root_n.add_child(neck)
+	var head := MeshInstance3D.new()
+	var hs := SphereMesh.new()
+	hs.radius = 0.14
+	hs.height = 0.28
+	hs.material = skin_mat
+	head.mesh = hs
+	head.position = Vector3(0.0, 1.38, 0.0)
+	root_n.add_child(head)
+	var bun := MeshInstance3D.new()
+	var bs := SphereMesh.new()
+	bs.radius = 0.075
+	bs.height = 0.14
+	bs.material = hair_mat
+	bun.mesh = bs
+	bun.position = Vector3(0.0, 1.46, 0.09)
+	root_n.add_child(bun)
+
+	var hat_cone := _mk_cyl(0.04, 0.46, 0.20, 22, hat_mat)
+	hat_cone.position = Vector3(0.0, 1.56, 0.0)
+	root_n.add_child(hat_cone)
+	var hat_band := _mk_cyl(0.452, 0.472, 0.032, 22, hat_band_mat)
+	hat_band.position = Vector3(0.0, 1.465, 0.0)
+	root_n.add_child(hat_band)
+	var hat_finial := _mk_cyl(0.025, 0.05, 0.045, 10, crimson_mat)
+	hat_finial.position = Vector3(0.0, 1.67, 0.0)
+	root_n.add_child(hat_finial)
+
+	return root_n
+
+
+func _mk_cyl(top_r: float, bot_r: float, h: float, segs: int, mat: Material) -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	var cm := CylinderMesh.new()
+	cm.top_radius = top_r
+	cm.bottom_radius = bot_r
+	cm.height = h
+	cm.radial_segments = segs
+	cm.material = mat
+	mi.mesh = cm
+	return mi
+
+
+func _mk_box(sz: Vector3, mat: Material) -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	var bm := BoxMesh.new()
+	bm.size = sz
+	bm.material = mat
+	mi.mesh = bm
+	return mi
+
+
 func _setup_audio() -> void:
-	if not ResourceLoader.exists(AUDIO_PATH):
+	if ResourceLoader.exists(AUDIO_PATH):
+		var stream := load(AUDIO_PATH) as AudioStream
+		if stream != null:
+			if stream is AudioStreamOggVorbis:
+				(stream as AudioStreamOggVorbis).loop = true
+			audio_player = AudioStreamPlayer.new()
+			audio_player.stream = stream
+			audio_player.volume_db = linear_to_db(maxf(0.001, audio_volume))
+			audio_player.autoplay = verify_dir.is_empty()
+			add_child(audio_player)
+
+	sfx_bank = SfxBank.new()
+	sfx_bank.build_all()
+	sfx_players.clear()
+	for i in range(4):
+		var sp := AudioStreamPlayer.new()
+		sp.name = "SfxPlayer_%d" % i
+		add_child(sp)
+		sfx_players.append(sp)
+
+
+func _play_sfx(key: String, vol_scale: float = 1.0, pitch: float = 1.0) -> void:
+	if audio_muted or not verify_dir.is_empty() or not shot_hud_path.is_empty():
 		return
-	var stream := load(AUDIO_PATH) as AudioStream
+	if sfx_bank == null or sfx_players.is_empty():
+		return
+	var stream := sfx_bank.get_stream(key)
 	if stream == null:
 		return
-	if stream is AudioStreamOggVorbis:
-		(stream as AudioStreamOggVorbis).loop = true
-	audio_player = AudioStreamPlayer.new()
-	audio_player.stream = stream
-	audio_player.volume_db = -10.0
-	audio_player.autoplay = verify_dir.is_empty()
-	add_child(audio_player)
+	var sp := sfx_players[sfx_cursor % sfx_players.size()]
+	sfx_cursor += 1
+	sp.stream = stream
+	sp.volume_db = linear_to_db(maxf(0.001, audio_volume * vol_scale))
+	sp.pitch_scale = pitch
+	sp.play()
 
 
 func _build_hud() -> void:
@@ -821,6 +1346,8 @@ func _build_hud() -> void:
 
 	active_hud.build(self, hud_root, profile, presets)
 	joystick = active_hud.joystick
+	if active_hud.has_method("setup_world_map"):
+		active_hud.setup_world_map(meta.get("map_shapes", {}), zones)
 	active_hud.apply_theme(hud_theme)
 	_sync_hud()
 
@@ -849,8 +1376,41 @@ func _sync_hud() -> void:
 		"stats_visible": stats_visible,
 		"mouse_captured": mouse_captured,
 		"is_landscape": is_landscape_pref,
+		"interact_prompt": interact_prompt,
+		"interact_kind": interact_kind,
+		"is_crouching": is_crouching,
+		"is_seated": is_seated,
+		"in_boat": in_boat,
+		"world_map_open": world_map_open,
+		"active_zone_idx": active_zone_idx,
 	})
+	last_synced_state_sig = _state_sig()
 	_apply_safe_area()
+
+
+func _state_sig() -> String:
+	return "%s|%s|%d|%d|%d|%d|%d" % [
+		interact_prompt, interact_kind,
+		int(is_crouching), int(is_seated), int(in_boat),
+		int(world_map_open), active_zone_idx,
+	]
+
+
+func _get_doors_state() -> Array:
+	var out: Array = []
+	for d in doors:
+		out.append({"pos": d["pos_xz"], "open": bool(d["is_open"])})
+	return out
+
+
+func _update_minimap_ui() -> void:
+	if active_hud == null or not active_hud.has_method("update_minimap") or player == null or camera == null:
+		return
+	var map_yaw := cam_yaw
+	if view_mode == ViewMode.TOUR:
+		var bz := camera.global_transform.basis.z
+		map_yaw = atan2(bz.x, bz.z)
+	active_hud.update_minimap(player.global_position, map_yaw, _get_initial_boat_pos(), _get_doors_state(), fade_alpha)
 
 
 # Public HUD callbacks (called by HudWindows / HudLinux / HudAndroid)
@@ -1006,17 +1566,404 @@ func hud_set_joy(v: Vector2) -> void:
 
 
 func hud_jump() -> void:
-	if player and player.is_on_floor() and view_mode != ViewMode.TOUR:
+	if is_seated:
+		_stand_up()
+		return
+	if in_boat or view_mode == ViewMode.TOUR or world_map_open or reader_open:
+		return
+	if is_crouching:
+		_try_set_crouch(false)
+		return
+	if player and player.is_on_floor():
 		player.velocity.y = 4.8
 
 
 func hud_toggle_sprint() -> void:
 	touch_sprint_active = not touch_sprint_active
+	if touch_sprint_active and is_crouching:
+		_try_set_crouch(false)
+	_sync_hud()
+
+
+func hud_toggle_crouch() -> void:
+	if view_mode == ViewMode.TOUR or in_boat or is_seated or world_map_open or reader_open:
+		return
+	_try_set_crouch(not is_crouching)
+	_sync_hud()
+
+
+func hud_interact() -> void:
+	if reader_open:
+		hud_close_reader()
+		return
+	if in_boat:
+		_exit_boat()
+		return
+	if is_seated:
+		_stand_up()
+		return
+	if view_mode == ViewMode.TOUR or world_map_open:
+		return
+	_update_interact_focus()
+	if focused_interact_idx >= 0 and focused_interact_idx < interactables.size():
+		_execute_interact(focused_interact_idx)
+
+
+func hud_toggle_world_map() -> void:
+	world_map_open = not world_map_open
+	if world_map_open:
+		_release_mouse_capture()
+		if reader_open:
+			hud_close_reader()
+	if active_hud and active_hud.has_method("set_world_map_open"):
+		active_hud.set_world_map_open(world_map_open)
+	_sync_hud()
+
+
+func hud_close_reader() -> void:
+	reader_open = false
+	if active_hud and active_hud.has_method("show_reader"):
+		active_hud.show_reader("", "")
+	_sync_hud()
+
+
+func hud_fast_travel(zone_idx: int) -> void:
+	if zone_idx < 0 or zone_idx >= zones.size():
+		return
+	if in_boat:
+		in_boat = false
+		boat_speed = 0.0
+	if is_seated:
+		is_seated = false
+	if player_col:
+		player_col.disabled = false
+	if is_crouching:
+		_apply_crouch_capsule(false)
+	if reader_open:
+		reader_open = false
+		if active_hud and active_hud.has_method("show_reader"):
+			active_hud.show_reader("", "")
+	world_map_open = false
+	if active_hud and active_hud.has_method("set_world_map_open"):
+		active_hud.set_world_map_open(false)
+	auto_tour = false
+
+	var z: Dictionary = zones[zone_idx]
+	var zp: Array = z.get("pos", [4.4, 0.05, 18.0])
+	player.position = Vector3(float(zp[0]), maxf(float(zp[1]), 0.02), float(zp[2]))
+	player.velocity = Vector3.ZERO
+	cam_yaw = deg_to_rad(float(z.get("yaw_deg", 0.0)))
+	cam_pitch = -0.05
+	active_zone_idx = zone_idx
+	fade_alpha = 0.96
+	_play_sfx("warp", 0.78)
+	hud_haptic()
+
+	if view_mode == ViewMode.TOUR:
+		view_mode = ViewMode.FIRST_PERSON
+		_update_mode_ui()
+	_update_player_camera(0.0, 0.0)
+	_sync_reflection_camera(true)
+	_update_interact_focus()
+	_update_minimap_ui()
 	_sync_hud()
 
 
 func hud_request_sync() -> void:
 	_sync_hud()
+
+
+func _toggle_door(door_idx: int) -> void:
+	if door_idx < 0 or door_idx >= doors.size():
+		return
+	var d: Dictionary = doors[door_idx]
+	var opening := not bool(d["is_open"])
+	d["is_open"] = opening
+	var prev_tw: Tween = d["tween"] as Tween
+	if prev_tw and prev_tw.is_valid():
+		prev_tw.kill()
+	var dnode: Node3D = d["node"] as Node3D
+	var target_yaw := float(d["base_yaw"]) + (float(d["open_rad"]) if opening else 0.0)
+	var tw := create_tween()
+	tw.set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+	tw.tween_property(dnode, "rotation:y", target_yaw, 0.42)
+	d["tween"] = tw
+	doors[door_idx] = d
+	_play_sfx("door_open" if opening else "door_close", 0.85)
+	hud_haptic()
+	_update_interact_focus()
+	_update_minimap_ui()
+	_sync_hud()
+
+
+func _toggle_door_by_name(door_name: String) -> bool:
+	for i in range(doors.size()):
+		if str(doors[i]["name"]) == door_name:
+			_toggle_door(i)
+			return true
+	return false
+
+
+func _execute_interact(iidx: int) -> void:
+	var item: Dictionary = interactables[iidx]
+	var kind := str(item["kind"])
+	match kind:
+		"door":
+			_toggle_door(int(item["door_idx"]))
+		"seat":
+			seat_pos_pre = player.position
+			var sp: Vector3 = item.get("sit_pos", item["pos"]) as Vector3
+			player.position = Vector3(sp.x, sp.y, sp.z)
+			player.velocity = Vector3.ZERO
+			cam_yaw = deg_to_rad(float(item.get("yaw_deg", 0.0)))
+			cam_pitch = -0.04
+			if is_crouching:
+				_apply_crouch_capsule(false)
+			if player_col:
+				player_col.disabled = true
+			is_seated = true
+			_play_sfx("sit", 0.72)
+			hud_haptic()
+			_update_interact_focus()
+			_sync_hud()
+		"lantern":
+			var lit := not bool(item.get("lit", false))
+			item["lit"] = lit
+			var lmat := item.get("lantern_mat", null) as StandardMaterial3D
+			var ol := item.get("lantern_light", null) as OmniLight3D
+			if lmat:
+				lmat.emission_energy_multiplier = 2.2 if lit else 0.12
+			if ol:
+				ol.visible = lit and high_quality
+			interactables[iidx] = item
+			_play_sfx("lantern", 0.75, 1.08 if lit else 0.86)
+			hud_haptic()
+			_update_interact_focus()
+			_sync_hud()
+		"board":
+			reader_open = true
+			_release_mouse_capture()
+			if active_hud and active_hud.has_method("show_reader"):
+				active_hud.show_reader(str(item.get("title", item.get("label", ""))), str(item.get("body_text", "")))
+			_play_sfx("lantern", 0.45, 0.92)
+			hud_haptic()
+			_sync_hud()
+		"chime":
+			chime_vel = 1.65
+			_play_sfx("chime", 0.90, randf_range(0.96, 1.04))
+			hud_haptic()
+		"boat":
+			_enter_boat()
+
+
+func _stand_up() -> void:
+	if not is_seated:
+		return
+	is_seated = false
+	if player_col:
+		player_col.disabled = false
+	player.position = seat_pos_pre
+	player.velocity = Vector3.ZERO
+	_play_sfx("sit", 0.55, 1.15)
+	_update_interact_focus()
+	_sync_hud()
+
+
+func _enter_boat() -> void:
+	if boat_root == null or in_boat:
+		return
+	if is_crouching:
+		_apply_crouch_capsule(false)
+	if is_seated:
+		is_seated = false
+	in_boat = true
+	if player_col:
+		player_col.disabled = true
+	boat_speed = 0.0
+	boat_oar_timer = 0.15
+	player.velocity = Vector3.ZERO
+	player.position = boat_root.global_position + Vector3(0.0, 0.65, 0.0)
+	boat_yaw = boat_root.rotation.y
+	if player_visual:
+		player_visual.visible = false
+	if player_lantern_light:
+		player_lantern_light.visible = false
+	_play_sfx("oar", 0.78, 0.92)
+	hud_haptic()
+	_update_interact_focus()
+	_sync_hud()
+
+
+func _exit_boat() -> void:
+	if not in_boat:
+		return
+	in_boat = false
+	if player_col:
+		player_col.disabled = false
+	boat_speed = 0.0
+	var ex: Array = meta.get("boat_dock_exit", [-2.8, 0.08, -28.0])
+	player.position = Vector3(float(ex[0]), maxf(float(ex[1]), 0.05), float(ex[2]))
+	player.velocity = Vector3.ZERO
+	fade_alpha = 0.55
+	if player_visual:
+		player_visual.visible = (view_mode == ViewMode.THIRD_PERSON)
+	if player_lantern_light:
+		player_lantern_light.visible = (view_mode == ViewMode.THIRD_PERSON)
+	_play_sfx("step_wood", 0.85, 0.95)
+	hud_haptic()
+	_update_interact_focus()
+	_update_minimap_ui()
+	_sync_hud()
+
+
+func _try_set_crouch(want_crouch: bool) -> void:
+	if want_crouch == is_crouching:
+		return
+	if not want_crouch and player != null and is_inside_tree():
+		# Check headroom clearance before standing back up
+		var from_p := player.global_position + Vector3(0.0, 0.95, 0.0)
+		var to_p := player.global_position + Vector3(0.0, 1.72, 0.0)
+		var q := PhysicsRayQueryParameters3D.create(from_p, to_p)
+		q.collision_mask = 1
+		q.exclude = [player.get_rid()]
+		if not get_world_3d().direct_space_state.intersect_ray(q).is_empty():
+			return
+	_apply_crouch_capsule(want_crouch)
+
+
+func _apply_crouch_capsule(crouch: bool) -> void:
+	is_crouching = crouch
+	if crouch:
+		touch_sprint_active = false
+	if player_cap:
+		player_cap.height = CROUCH_HEIGHT if crouch else STAND_HEIGHT
+	if player_col:
+		player_col.position.y = CROUCH_COL_Y if crouch else STAND_COL_Y
+
+
+func _update_interact_focus() -> void:
+	if in_boat:
+		focused_interact_idx = -1
+		interact_prompt = "Rời thuyền"
+		interact_kind = "boat"
+		return
+	if is_seated:
+		focused_interact_idx = -1
+		interact_prompt = "Đứng dậy"
+		interact_kind = "seat"
+		return
+	if view_mode == ViewMode.TOUR or world_map_open or reader_open or camera == null or player == null or not is_inside_tree():
+		focused_interact_idx = -1
+		interact_prompt = ""
+		interact_kind = ""
+		return
+
+	var space := get_world_3d().direct_space_state
+	var best_idx := -1
+	if view_mode == ViewMode.FIRST_PERSON:
+		var origin := camera.global_position
+		var fwd := -camera.global_transform.basis.z
+		var q := PhysicsRayQueryParameters3D.create(origin, origin + fwd * 3.5)
+		q.collision_mask = 8
+		var hit := space.intersect_ray(q)
+		if not hit.is_empty():
+			var col_obj := hit["collider"] as Object
+			if col_obj and col_obj.has_meta("interact_idx"):
+				best_idx = int(col_obj.get_meta("interact_idx"))
+	else:
+		var pivot := player.global_position + Vector3(0.0, 1.35, 0.0)
+		var fwd := Vector3(-sin(cam_yaw), 0.0, -cos(cam_yaw))
+		var q := PhysicsRayQueryParameters3D.create(pivot, pivot + fwd * 3.8)
+		q.collision_mask = 8
+		var hit := space.intersect_ray(q)
+		if not hit.is_empty():
+			var col_obj := hit["collider"] as Object
+			if col_obj and col_obj.has_meta("interact_idx"):
+				best_idx = int(col_obj.get_meta("interact_idx"))
+		if best_idx < 0:
+			var best_d := 2.45
+			for i in range(interactables.size()):
+				var p_it: Vector3 = (boat_root.global_position if (str(interactables[i]["kind"]) == "boat" and boat_root) else interactables[i]["pos"] as Vector3)
+				var d := player.global_position.distance_to(p_it)
+				if d < best_d:
+					best_d = d
+					best_idx = i
+
+	# Generous boat boarding distance when standing on the pier edge
+	if best_idx < 0 and boat_root and boat_interact_idx >= 0:
+		if player.global_position.distance_to(boat_root.global_position) < 4.2 and player.position.z < -25.5:
+			best_idx = boat_interact_idx
+
+	focused_interact_idx = best_idx
+	if best_idx < 0 or best_idx >= interactables.size():
+		interact_prompt = ""
+		interact_kind = ""
+		return
+
+	var item: Dictionary = interactables[best_idx]
+	var kind := str(item["kind"])
+	var lbl := str(item["label"])
+	interact_kind = kind
+	match kind:
+		"door":
+			var is_open := bool(doors[int(item["door_idx"])]["is_open"])
+			interact_prompt = ("Đóng cửa %s" if is_open else "Mở cửa %s") % lbl
+		"seat":
+			interact_prompt = lbl if lbl.begins_with("Ngồi") else ("Ngồi · %s" % lbl)
+		"lantern":
+			var lit := bool(item.get("lit", false))
+			if lbl.begins_with("Bật/tắt "):
+				interact_prompt = ("Tắt " if lit else "Bật ") + lbl.trim_prefix("Bật/tắt ")
+			else:
+				interact_prompt = ("Tắt đèn · %s" if lit else "Bật đèn · %s") % lbl
+		"board":
+			interact_prompt = lbl if lbl.begins_with("Đọc") else ("Đọc · %s" % lbl)
+		"chime":
+			interact_prompt = lbl if (lbl.begins_with("Gõ") or lbl.begins_with("Rung")) else ("Rung · %s" % lbl)
+		"boat":
+			interact_prompt = lbl if lbl.begins_with("Lên") else "Lên thuyền"
+		_:
+			interact_prompt = lbl
+
+
+func _update_active_zone() -> void:
+	if player == null or zones.is_empty():
+		active_zone_idx = -1
+		return
+	var best_idx := -1
+	var best_d2 := 7.5 * 7.5
+	for i in range(zones.size()):
+		var zp: Array = zones[i].get("pos", [0, 0, 0])
+		var dz := Vector2(player.position.x - float(zp[0]), player.position.z - float(zp[2])).length_squared()
+		if dz < best_d2:
+			best_d2 = dz
+			best_idx = i
+	active_zone_idx = best_idx
+
+
+func _rescue_from_water() -> void:
+	var target_pos := Vector3(4.4, 0.08, 18.0)
+	var sp: Array = meta.get("spawn_1p", [4.4, 0.08, 18.0])
+	target_pos = Vector3(float(sp[0]), maxf(float(sp[1]), 0.08), float(sp[2]))
+	var best_d2 := INF
+	for z in zones:
+		var zp: Array = z.get("pos", [])
+		if zp.size() == 3:
+			var cand := Vector3(float(zp[0]), maxf(float(zp[1]), 0.08), float(zp[2]))
+			var d2 := player.position.distance_squared_to(cand)
+			if d2 < best_d2:
+				best_d2 = d2
+				target_pos = cand
+	var de: Array = meta.get("boat_dock_exit", [])
+	if de.size() == 3:
+		var dc := Vector3(float(de[0]), maxf(float(de[1]), 0.08), float(de[2]))
+		if player.position.distance_squared_to(dc) < best_d2:
+			target_pos = dc
+	player.position = target_pos
+	player.velocity = Vector3.ZERO
+	fade_alpha = 0.85
+	_play_sfx("splash", 0.92)
+	hud_haptic()
 
 
 func _toggle_hud_theme() -> void:
@@ -1095,15 +2042,22 @@ func _apply_quality_tier() -> void:
 			_sync_reflection_camera(true)
 		else:
 			refl_vp.render_target_update_mode = SubViewport.UPDATE_DISABLED
+	var qt := _get_current_water_tier()
 	for wm in water_mats:
 		wm.set_shader_parameter("use_planar", 1.0 if high_quality else 0.0)
+		wm.set_shader_parameter("quality_tier", qt)
 	if sun_light:
 		sun_light.shadow_enabled = high_quality
 	for w in warm_lights:
 		var l: OmniLight3D = w["node"]
 		l.visible = high_quality
+	for item in interactables:
+		if str(item["kind"]) == "lantern":
+			var ol := item.get("lantern_light", null) as OmniLight3D
+			if ol:
+				ol.visible = bool(item.get("lit", false)) and high_quality
 	if player_lantern_light:
-		player_lantern_light.visible = (view_mode == ViewMode.THIRD_PERSON)
+		player_lantern_light.visible = (view_mode == ViewMode.THIRD_PERSON) and not in_boat
 	if world_env and world_env.environment:
 		world_env.environment.glow_enabled = high_quality
 	if fireflies:
@@ -1122,11 +2076,18 @@ func _set_view_mode(m: int) -> void:
 	if view_mode == ViewMode.TOUR:
 		_release_mouse_capture()
 		touch_sprint_active = false
+		if in_boat:
+			in_boat = false
+			boat_speed = 0.0
+		if is_seated:
+			is_seated = false
+		if player_col:
+			player_col.disabled = false
 	if view_mode != ViewMode.TOUR:
 		auto_tour = false
 		if prev_mode == ViewMode.TOUR:
 			var cur := camera.global_position
-			var sp: Array = meta.get("spawn_1p", [4.4, 0.1, 18.0])
+			var sp: Array = meta.get("spawn_1p", [4.4, 0.05, 18.0])
 			var safe_x := clampf(cur.x, -15.5, 7.2)
 			var safe_z := clampf(cur.z, -23.5, 20.5)
 			if absf(safe_x) < 2.25 or safe_z < -23.5 or cur.z < -23.5 or cur.y >= 3.0:
@@ -1139,21 +2100,23 @@ func _set_view_mode(m: int) -> void:
 				cap.height = 1.65
 				var sq := PhysicsShapeQueryParameters3D.new()
 				sq.shape = cap
+				sq.collision_mask = 1
 				sq.transform = Transform3D(Basis.IDENTITY, candidate)
 				sq.exclude = [player.get_rid()]
 				if not get_world_3d().direct_space_state.intersect_shape(sq, 1).is_empty():
 					safe_x = float(sp[0])
 					safe_z = float(sp[2])
-			player.position = Vector3(safe_x, float(sp[1]), safe_z)
+			player.position = Vector3(safe_x, maxf(float(sp[1]), 0.05), safe_z)
 			player.velocity = Vector3.ZERO
 	_update_mode_ui()
 
 
 func _update_mode_ui() -> void:
 	if player_visual:
-		player_visual.visible = (view_mode == ViewMode.THIRD_PERSON)
+		player_visual.visible = (view_mode == ViewMode.THIRD_PERSON) and not in_boat
 	if player_lantern_light:
-		player_lantern_light.visible = (view_mode == ViewMode.THIRD_PERSON)
+		player_lantern_light.visible = (view_mode == ViewMode.THIRD_PERSON) and not in_boat
+	_update_interact_focus()
 	_sync_hud()
 
 
@@ -1168,7 +2131,8 @@ func _on_viewport_size_changed() -> void:
 
 
 func _apply_mobile_dp_scale() -> void:
-	if not (OS.has_feature("android") or OS.has_feature("ios")):
+	var sim_android := OS.is_debug_build() and (ui_profile_override in ["android", "mobile"] or force_mobile_ui)
+	if not (OS.has_feature("android") or OS.has_feature("ios") or sim_android):
 		return
 	var ws := DisplayServer.window_get_size()
 	if ws.x <= 0 or ws.y <= 0:
@@ -1299,7 +2263,6 @@ func _sync_reflection_camera(force_update: bool = false) -> void:
 	refl_cam.fov = camera.fov
 	refl_cam.global_position = r_pos
 	refl_cam.look_at(r_pos + r_fwd * 10.0, Vector3.UP)
-	# Only re-render planar mirror when camera moves or every 4th frame (huge mobile speedup!)
 	var moved := refl_cam.global_transform.origin.distance_squared_to(last_refl_xf.origin) > 0.002 \
 		or refl_cam.global_transform.basis.z.dot(last_refl_xf.basis.z) < 0.9995
 	var ri := profile.refl_interval if profile else 4
@@ -1362,7 +2325,6 @@ func _apply_lighting_state() -> void:
 		refl_vp.render_target_update_mode = SubViewport.UPDATE_ONCE
 
 
-
 func _input(event: InputEvent) -> void:
 	if event is InputEventMouseButton:
 		var mb := event as InputEventMouseButton
@@ -1384,6 +2346,8 @@ func _input(event: InputEvent) -> void:
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventMouseButton:
 		var mb := event as InputEventMouseButton
+		if world_map_open or reader_open:
+			return
 		if mb.button_index == MOUSE_BUTTON_LEFT and mb.pressed and (not is_mobile_os) and view_mode != ViewMode.TOUR and not show_touch_controls:
 			_set_mouse_capture(true)
 			return
@@ -1407,11 +2371,13 @@ func _unhandled_input(event: InputEvent) -> void:
 				_update_auto_btn()
 			elif view_mode == ViewMode.THIRD_PERSON:
 				third_person_dist = clampf(third_person_dist + 0.5, 2.2, 9.0)
-	elif event is InputEventMouseMotion and (mouse_dragging or mouse_captured):
+	elif event is InputEventMouseMotion and (mouse_dragging or mouse_captured) and not world_map_open and not reader_open:
 		_apply_look_delta((event as InputEventMouseMotion).relative)
 	elif event is InputEventScreenTouch:
 		var st := event as InputEventScreenTouch
 		if st.pressed:
+			if world_map_open or reader_open:
+				return
 			active_touches[st.index] = st.position
 			if active_touches.size() == 2:
 				var pts := active_touches.values()
@@ -1419,6 +2385,8 @@ func _unhandled_input(event: InputEvent) -> void:
 			elif drag_touch_idx == -1:
 				drag_touch_idx = st.index
 	elif event is InputEventScreenDrag:
+		if world_map_open or reader_open:
+			return
 		var sd := event as InputEventScreenDrag
 		if not active_touches.has(sd.index):
 			return
@@ -1443,12 +2411,22 @@ func _unhandled_input(event: InputEvent) -> void:
 		var ke := event as InputEventKey
 		var k := ke.keycode
 		if k == KEY_ESCAPE:
-			if mouse_captured:
+			if reader_open:
+				hud_close_reader()
+			elif world_map_open:
+				hud_toggle_world_map()
+			elif mouse_captured:
 				_release_mouse_capture()
 			elif active_hud and bool(active_hud.panel_open) and not hud_collapsed:
 				active_hud.set_panel_open(false)
 			elif hud_collapsed:
 				_toggle_collapse()
+		elif event.is_action_pressed("map_toggle"):
+			hud_toggle_world_map()
+		elif event.is_action_pressed("interact"):
+			hud_interact()
+		elif event.is_action_pressed("crouch"):
+			hud_toggle_crouch()
 		elif k == KEY_F2:
 			if active_hud:
 				active_hud.toggle_panel()
@@ -1460,7 +2438,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			_toggle_audio()
 		elif k == KEY_G:
 			_toggle_quality()
-		elif k >= KEY_1 and k <= KEY_6:
+		elif k >= KEY_1 and k <= KEY_6 and not world_map_open and not reader_open:
 			auto_tour = false
 			_update_auto_btn()
 			_set_view_mode(ViewMode.TOUR)
@@ -1490,14 +2468,31 @@ func _apply_look_delta(rel: Vector2) -> void:
 
 func _physics_process(delta: float) -> void:
 	elapsed_time += delta
+	if fade_alpha > 0.0:
+		fade_alpha = maxf(0.0, fade_alpha - delta / 0.22)
+
 	if absf(night_factor - target_night) > 0.002:
 		night_factor = move_toward(night_factor, target_night, delta * 0.55)
 		_apply_lighting_state()
 
-	if boat_root:
+	# Damped harmonic wind chime swing
+	if chime_node:
+		if absf(chime_angle) > 0.001 or absf(chime_vel) > 0.001:
+			chime_vel += (-18.0 * chime_angle - 1.9 * chime_vel) * delta
+			chime_angle += chime_vel * delta
+			chime_node.rotation.x = chime_angle * 0.45
+			chime_node.rotation.z = chime_angle * 0.85
+		else:
+			chime_node.rotation.z = sin(elapsed_time * 1.4) * 0.025
+
+	# Ambient boat buoyancy (when parked; driven boat updates in _update_boat_movement)
+	if boat_root and not in_boat:
 		boat_root.position.y = boat_base_y + sin(elapsed_time * 1.1) * 0.045
 		boat_root.rotation.z = sin(elapsed_time * 0.85 + 0.6) * 0.030
 		boat_root.rotation.x = cos(elapsed_time * 0.65) * 0.016
+		if boat_interact_body:
+			boat_interact_body.position = boat_root.global_position + Vector3(0.0, 0.85, 0.0)
+	_update_water_boat_pos()
 
 	if not verify_dir.is_empty():
 		_step_verify_shots(delta)
@@ -1506,6 +2501,10 @@ func _physics_process(delta: float) -> void:
 
 	if not shot_hud_path.is_empty():
 		shot_hud_wait += 1
+		if view_mode != ViewMode.TOUR:
+			_update_player_camera(0.0, 0.0)
+		_update_interact_focus()
+		_update_minimap_ui()
 		_sync_reflection_camera()
 		if shot_hud_wait >= 24:
 			var img := get_viewport().get_texture().get_image()
@@ -1517,9 +2516,18 @@ func _physics_process(delta: float) -> void:
 
 	if view_mode == ViewMode.TOUR:
 		_update_tour_camera(delta)
+	elif in_boat:
+		_update_boat_movement(delta)
+	elif is_seated:
+		_update_seated_state(delta)
 	else:
 		_update_player_movement(delta)
 
+	_update_interact_focus()
+	_update_active_zone()
+	if _state_sig() != last_synced_state_sig:
+		_sync_hud()
+	_update_minimap_ui()
 	_sync_reflection_camera()
 
 	if stats_visible and active_hud:
@@ -1557,14 +2565,98 @@ func _update_tour_camera(delta: float) -> void:
 		camera.look_at(tour_to_target, Vector3.UP)
 
 
-func _update_player_movement(delta: float) -> void:
-	var input_dir := Vector2.ZERO
-	input_dir.x = Input.get_axis("move_left", "move_right") + joy_vec.x
-	input_dir.y = Input.get_axis("move_forward", "move_back") + joy_vec.y
-	if input_dir.length() > 1.0:
-		input_dir = input_dir.normalized()
+func _read_move_input() -> Vector2:
+	if world_map_open or reader_open:
+		return Vector2.ZERO
+	var v := Vector2.ZERO
+	v.x = Input.get_axis("move_left", "move_right") + joy_vec.x
+	v.y = Input.get_axis("move_forward", "move_back") + joy_vec.y
+	if v.length() > 1.0:
+		v = v.normalized()
+	return v
 
-	var spd := 6.8 if (Input.is_action_pressed("sprint") or touch_sprint_active) else 4.2
+
+func _update_seated_state(delta: float) -> void:
+	var mv := _read_move_input()
+	if mv.length() > 0.25 or Input.is_action_just_pressed("jump"):
+		_stand_up()
+		return
+	var target_eye := 0.72
+	eye_y_cur = lerpf(eye_y_cur, target_eye, minf(1.0, delta * 10.0))
+	if view_mode == ViewMode.FIRST_PERSON:
+		camera.global_position = player.global_position + Vector3(0.0, eye_y_cur, 0.0)
+		camera.rotation = Vector3(cam_pitch, cam_yaw, 0.0)
+		camera.fov = lerpf(camera.fov, 60.0, minf(1.0, delta * 8.0))
+	else:
+		_update_player_camera(0.0, delta)
+
+
+func _update_boat_movement(delta: float) -> void:
+	if boat_root == null:
+		in_boat = false
+		return
+	var mv := _read_move_input()
+	var thrust := -mv.y
+	var steer := -mv.x
+	var max_fwd := 3.8
+	var max_rev := -2.2
+	var target_spd := thrust * (max_fwd if thrust >= 0.0 else -max_rev)
+	boat_speed = lerpf(boat_speed, target_spd, minf(1.0, delta * 3.2))
+	var yaw_delta := steer * 1.08 * delta * (0.65 + 0.35 * clampf(absf(boat_speed) / 2.2, 0.0, 1.0))
+	boat_yaw += yaw_delta
+	cam_yaw += yaw_delta
+
+	var fwd := Vector3(-sin(boat_yaw), 0.0, -cos(boat_yaw))
+	var np := boat_root.position + fwd * boat_speed * delta
+	np.x = clampf(np.x, BOAT_MIN_X, BOAT_MAX_X)
+	np.z = clampf(np.z, BOAT_MIN_Z, BOAT_MAX_Z)
+	# Keep hull from clipping straight through the boat pier pilings (x in [-4.5, -1.1], z > -29.4)
+	if np.z > -29.4 and np.x > -4.6 and np.x < -1.0:
+		if boat_root.position.z <= -29.4:
+			np.z = -29.4
+		elif boat_root.position.x <= -4.6:
+			np.x = -4.6
+		else:
+			np.x = -1.0
+	np.y = boat_base_y + sin(elapsed_time * 1.35) * 0.052 + clampf(absf(boat_speed) * 0.008, 0.0, 0.03)
+	boat_root.position = np
+	boat_root.rotation.y = boat_yaw
+	boat_root.rotation.z = lerpf(boat_root.rotation.z, steer * 0.065 + sin(elapsed_time * 0.95) * 0.025, minf(1.0, delta * 6.0))
+	boat_root.rotation.x = lerpf(boat_root.rotation.x, -boat_speed * 0.018 + cos(elapsed_time * 0.72) * 0.014, minf(1.0, delta * 6.0))
+	if boat_interact_body:
+		boat_interact_body.position = boat_root.global_position + Vector3(0.0, 0.85, 0.0)
+
+	player.position = boat_root.global_position + Vector3(0.0, 0.65, 0.0)
+	player.velocity = Vector3.ZERO
+
+	if absf(boat_speed) > 0.45:
+		boat_oar_timer -= delta
+		if boat_oar_timer <= 0.0:
+			boat_oar_timer = lerpf(1.45, 0.85, clampf(absf(boat_speed) / 3.8, 0.0, 1.0))
+			_play_sfx("oar", 0.58, randf_range(0.88, 1.08))
+
+	if view_mode == ViewMode.FIRST_PERSON:
+		camera.global_position = boat_root.global_position + Vector3(0.0, 1.38, 0.0)
+		camera.rotation = Vector3(cam_pitch, cam_yaw, boat_root.rotation.z * 0.35)
+		camera.fov = lerpf(camera.fov, 64.0 if absf(boat_speed) > 2.2 else 62.0, minf(1.0, delta * 6.0))
+	else:
+		var pivot := boat_root.global_position + Vector3(0.0, 1.25, 0.0)
+		var cp := cos(clampf(cam_pitch, -0.75, 0.40))
+		var back := Vector3(sin(cam_yaw) * cp, -sin(clampf(cam_pitch, -0.75, 0.40)), cos(cam_yaw) * cp)
+		var desired := pivot + back * maxf(third_person_dist, 5.2)
+		var q := PhysicsRayQueryParameters3D.create(pivot, desired)
+		q.collision_mask = 1
+		q.exclude = [player.get_rid()]
+		var hit := get_world_3d().direct_space_state.intersect_ray(q)
+		camera.global_position = desired if hit.is_empty() else (hit["position"] as Vector3) - back * 0.28
+		camera.look_at(pivot, Vector3.UP)
+		camera.fov = lerpf(camera.fov, 60.0, minf(1.0, delta * 6.0))
+
+
+func _update_player_movement(delta: float) -> void:
+	var input_dir := _read_move_input()
+	var sprinting := (Input.is_action_pressed("sprint") or touch_sprint_active) and not is_crouching
+	var spd := CROUCH_SPEED if is_crouching else (SPRINT_SPEED if sprinting else WALK_SPEED)
 	var fwd := Vector3(-sin(cam_yaw), 0.0, -cos(cam_yaw))
 	var right := Vector3(cos(cam_yaw), 0.0, -sin(cam_yaw))
 	var wish := (right * input_dir.x - fwd * input_dir.y) * spd
@@ -1572,32 +2664,82 @@ func _update_player_movement(delta: float) -> void:
 	player.velocity.z = lerpf(player.velocity.z, wish.z, minf(1.0, delta * 12.0))
 	if not player.is_on_floor():
 		player.velocity.y -= 12.5 * delta
-	elif Input.is_action_just_pressed("jump"):
-		player.velocity.y = 4.8
+	elif not world_map_open and not reader_open and Input.is_action_just_pressed("jump"):
+		if is_crouching:
+			_try_set_crouch(false)
+		else:
+			player.velocity.y = 4.8
 	player.move_and_slide()
+
+	# Detect floor surface for surface-aware footsteps
+	if player.is_on_floor():
+		var col_obj := player.get_last_slide_collision()
+		if col_obj:
+			var collider := col_obj.get_collider()
+			if collider and collider.has_meta("surface"):
+				current_surface = str(collider.get_meta("surface"))
+
+	# Water rescue (never let player stay submerged in canal or lotus pond!)
+	if player.position.y < water_y + 0.12 and not in_boat and not is_seated:
+		_rescue_from_water()
 
 	var h_speed := Vector2(player.velocity.x, player.velocity.z).length()
 	if h_speed > 0.2:
-		bob_time += delta * (7.5 if spd > 5.0 else 5.2)
+		bob_time += delta * (7.5 if sprinting else (4.1 if is_crouching else 5.2))
+		var step_phase := int(floor(bob_time / PI))
+		if step_phase != last_step_phase:
+			last_step_phase = step_phase
+			if h_speed > 0.4 and player.is_on_floor():
+				var s_vol := 0.36 if is_crouching else (0.72 if sprinting else 0.56)
+				_play_sfx("step_" + current_surface, s_vol, randf_range(0.94, 1.07))
+
+	_update_player_camera(h_speed, delta, sprinting)
+
+
+func _update_player_camera(h_speed: float, delta: float, sprinting: bool = false) -> void:
+	var target_eye := CROUCH_EYE_Y if is_crouching else STAND_EYE_Y
+	eye_y_cur = lerpf(eye_y_cur, target_eye, 1.0 if delta <= 0.0 else minf(1.0, delta * 11.0))
 
 	if view_mode == ViewMode.FIRST_PERSON:
-		var bob_y := sin(bob_time) * 0.038 if h_speed > 0.2 and player.is_on_floor() else 0.0
-		camera.global_position = player.global_position + Vector3(0.0, 1.62 + bob_y, 0.0)
+		var bob_y := sin(bob_time) * (0.022 if is_crouching else 0.038) if (h_speed > 0.2 and player.is_on_floor()) else 0.0
+		camera.global_position = player.global_position + Vector3(0.0, eye_y_cur + bob_y, 0.0)
 		camera.rotation = Vector3(cam_pitch, cam_yaw, 0.0)
-		camera.fov = 62.0
+		var target_fov := 68.0 if (sprinting and h_speed > 4.6) else 62.0
+		camera.fov = target_fov if delta <= 0.0 else lerpf(camera.fov, target_fov, minf(1.0, delta * 8.0))
 	else:
 		player_visual.rotation.y = cam_yaw
-		player_visual.position.y = absf(sin(bob_time)) * 0.045 if h_speed > 0.2 else 0.0
-		var pivot := player.global_position + Vector3(0.0, 1.45, 0.0)
+		var crouch_sy := 0.72 if is_crouching else 1.0
+		player_visual.scale.y = crouch_sy if delta <= 0.0 else lerpf(player_visual.scale.y, crouch_sy, minf(1.0, delta * 10.0))
+		player_visual.position.y = absf(sin(bob_time)) * 0.042 if h_speed > 0.2 else 0.0
+
+		# Animate Huizhou traveler arms, legs, tassel, and swinging paper lantern
+		var swing := sin(bob_time) * clampf(h_speed / 4.2, 0.0, 1.1)
+		if avatar_leg_l:
+			avatar_leg_l.rotation.x = swing * 0.44
+		if avatar_leg_r:
+			avatar_leg_r.rotation.x = -swing * 0.44
+		if avatar_arm_l:
+			avatar_arm_l.rotation.x = -swing * 0.34
+		if avatar_arm_r:
+			avatar_arm_r.rotation.x = swing * 0.14
+		if avatar_tassel:
+			avatar_tassel.rotation.z = sin(elapsed_time * 2.2) * 0.06 + swing * 0.16
+		if avatar_lantern_pivot:
+			avatar_lantern_pivot.rotation.z = sin(elapsed_time * 2.0) * 0.07 + swing * 0.10
+			avatar_lantern_pivot.rotation.x = cos(elapsed_time * 1.6) * 0.05 + clampf(h_speed * 0.04, 0.0, 0.18)
+
+		var pivot := player.global_position + Vector3(0.0, 1.10 if is_crouching else 1.45, 0.0)
 		var cp := cos(clampf(cam_pitch, -0.85, 0.35))
 		var back := Vector3(sin(cam_yaw) * cp, -sin(clampf(cam_pitch, -0.85, 0.35)), cos(cam_yaw) * cp)
 		var desired := pivot + back * third_person_dist
 		var q := PhysicsRayQueryParameters3D.create(pivot, desired)
+		q.collision_mask = 1  # collide with solid architecture/doors only, never invisible layer-8 triggers!
 		q.exclude = [player.get_rid()]
 		var hit := get_world_3d().direct_space_state.intersect_ray(q)
 		camera.global_position = desired if hit.is_empty() else (hit["position"] as Vector3) - back * 0.28
 		camera.look_at(pivot, Vector3.UP)
-		camera.fov = 58.0
+		var target_fov := 64.0 if (sprinting and h_speed > 4.6) else 58.0
+		camera.fov = target_fov if delta <= 0.0 else lerpf(camera.fov, target_fov, minf(1.0, delta * 8.0))
 
 
 func _init_verify_shots() -> void:

@@ -23,6 +23,7 @@ var render_scale: float = 1.0
 var msaa_default: int = Viewport.MSAA_DISABLED
 var firefly_count: int = 48
 var petal_count: int = 24
+var water_tier: int = 2  # 0=Android ultra-light, 1=desktop iGPU balanced, 2=desktop dGPU high
 var max_fps_default: int = 60
 var vsync_default: bool = true
 var mouse_sens_default: float = 0.0046
@@ -85,6 +86,7 @@ func _apply_defaults() -> void:
 			msaa_default = Viewport.MSAA_DISABLED if is_integrated_gpu else Viewport.MSAA_2X
 			firefly_count = 48 if is_integrated_gpu else 64
 			petal_count = 24 if is_integrated_gpu else 34
+			water_tier = 1 if is_integrated_gpu else 2
 			max_fps_default = 0
 			vsync_default = true
 			mouse_sens_default = 0.0044
@@ -106,6 +108,7 @@ func _apply_defaults() -> void:
 			msaa_default = Viewport.MSAA_DISABLED if is_integrated_gpu else Viewport.MSAA_2X
 			firefly_count = 40 if is_integrated_gpu else 58
 			petal_count = 20 if is_integrated_gpu else 30
+			water_tier = 1 if is_integrated_gpu else 2
 			max_fps_default = 60
 			vsync_default = true
 			mouse_sens_default = 0.0046
@@ -124,6 +127,7 @@ func _apply_defaults() -> void:
 			msaa_default = Viewport.MSAA_DISABLED
 			firefly_count = 28
 			petal_count = 16
+			water_tier = 0
 			max_fps_default = 60
 			vsync_default = true
 			mouse_sens_default = 0.0062

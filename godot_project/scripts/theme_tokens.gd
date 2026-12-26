@@ -46,6 +46,14 @@ static func palette(theme_id: int) -> Dictionary:
 			"joy_knob": Color(0.98, 0.66, 0.78, 0.94),
 			"joy_edge": Color(1.0, 1.0, 1.0, 0.96),
 			"badge_bg": Color(0.82, 0.28, 0.47, 0.14),
+			"overlay_dim": Color(0.14, 0.05, 0.10, 0.44),
+			"accent_gold": Color(0.72, 0.44, 0.04, 1.0),
+			"prompt_bg": Color(0.995, 0.968, 0.972, 0.94),
+			"modal_bg": Color(0.995, 0.972, 0.976, 0.96),
+			"card_item_bg": Color(1.0, 1.0, 1.0, 0.78),
+			"card_item_border": Color(0.82, 0.38, 0.54, 0.32),
+			"keycap_bg": Color(0.70, 0.18, 0.36, 0.14),
+			"fade_col": Color(0.05, 0.03, 0.06, 1.0),
 		}
 	# Midnight indigo + amber gold (classic Huizhou night aesthetic)
 	return {
@@ -75,6 +83,14 @@ static func palette(theme_id: int) -> Dictionary:
 		"joy_knob": Color(0.96, 0.76, 0.38, 0.86),
 		"joy_edge": Color(1.0, 0.95, 0.84, 0.90),
 		"badge_bg": Color(0.95, 0.76, 0.42, 0.16),
+		"overlay_dim": Color(0.02, 0.02, 0.05, 0.58),
+		"accent_gold": Color(1.0, 0.78, 0.30, 1.0),
+		"prompt_bg": Color(0.075, 0.082, 0.130, 0.94),
+		"modal_bg": Color(0.072, 0.080, 0.128, 0.96),
+		"card_item_bg": Color(0.12, 0.13, 0.20, 0.84),
+		"card_item_border": Color(0.95, 0.76, 0.42, 0.30),
+		"keycap_bg": Color(0.95, 0.76, 0.42, 0.18),
+		"fade_col": Color(0.03, 0.03, 0.06, 1.0),
 	}
 
 
@@ -190,6 +206,10 @@ static func style_scrollbar(sc: ScrollContainer, p: Dictionary) -> void:
 	vb.add_theme_stylebox_override("grabber", grab)
 	vb.add_theme_stylebox_override("grabber_highlight", grab_h)
 	vb.add_theme_stylebox_override("grabber_pressed", grab_h)
+
+
+static func style_vscrollbar(sc: ScrollContainer, p: Dictionary) -> void:
+	style_scrollbar(sc, p)
 
 
 static func style_hscrollbar(sc: ScrollContainer, p: Dictionary) -> void:

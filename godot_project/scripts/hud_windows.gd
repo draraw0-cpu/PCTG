@@ -1,18 +1,39 @@
 class_name HudWindows
 extends RefCounted
 
-## Windows 11 Fluent / Mica-inspired Desktop HUD:
+## Windows 11 Fluent / Mica-inspired Desktop HUD (v3.0):
 ## - Minimal top-left Brand Chip (custom emblem + scene name + WIN badge)
 ## - Top-right utility pills (FPS, F11, Hide)
-## - Centered floating compact Bottom Dock (mode switcher, Sun/Moon, Auto, Inspector)
+## - Bottom-left framed Minimap Card + "Bản đồ [V]" pill
+## - Centered floating compact Bottom Dock (mode switcher, Sun/Moon, Auto, Theme, Inspector)
 ## - Right-hand collapsible Fluent Inspector Flyout (6 keycap preset cards, lighting,
 ##   Windows render tuning: Render Scale, FPS Cap, VSync, MSAA/Quality, Volume, Mouse Sens)
+## - Expanded World Map Fast Travel Overlay (interactive map + 6 named zones w/ live distance)
+## - Dynamic Crosshair + Context Interact Prompt Pill + Crouching/Boat/Seated chip
+## - Lore / Menu Reader Card + Screen Fade Overlay for Fast Travel
 
 var host: Node
 var root: Control
 var profile: OsProfile
 var hud_theme: int = 0
 var panel_open: bool = false
+var world_map_open: bool = false
+var reader_open: bool = false
+var active_zone_idx: int = -1
+
+var _last_collapsed: bool = false
+var _last_vm: int = 0
+var _last_has_interact: bool = false
+var _last_prompt_text: String = ""
+var _last_state_text: String = ""
+var _last_player_pos: Vector3 = Vector3.ZERO
+var _last_player_yaw: float = 0.0
+var _last_boat_pos: Vector3 = Vector3.ZERO
+var _last_doors_state: Array = []
+var _last_fade_alpha: float = 0.0
+var _zones_data: Array = []
+var _last_vs: Vector2 = Vector2(1280, 720)
+var _last_touch_vis: bool = false
 
 var brand_chip: PanelContainer
 var brand_box: StyleBoxFlat
@@ -45,6 +66,48 @@ var insp_vol_sl: HSlider
 var insp_sens_sl: HSlider
 var insp_sens_val: Label
 
+var minimap_card: PanelContainer
+var minimap_card_box: StyleBoxFlat
+var minimap_compact: MinimapWidget
+var btn_map_pill: Dictionary
+
+var map_backdrop: ColorRect
+var map_modal: PanelContainer
+var map_modal_box: StyleBoxFlat
+var map_frame_box: StyleBoxFlat
+var map_title_lbl: Label
+var map_sub_lbl: Label
+var map_zones_hdr: Label
+var map_div: ColorRect
+var map_zones_scroll: ScrollContainer
+var map_zones_vbox: VBoxContainer
+var minimap_expanded: MinimapWidget
+var btn_map_close: Dictionary
+var zone_entries: Array[Dictionary] = []
+var legend_lbls: Array[Label] = []
+
+var interact_pill: PanelContainer
+var interact_box: StyleBoxFlat
+var interact_key_box: StyleBoxFlat
+var interact_key_lbl: Label
+var interact_lbl: Label
+
+var state_chip: PanelContainer
+var state_chip_box: StyleBoxFlat
+var state_chip_lbl: Label
+
+var reader_backdrop: ColorRect
+var reader_modal: PanelContainer
+var reader_modal_box: StyleBoxFlat
+var reader_accent_bar: ColorRect
+var reader_title_lbl: Label
+var reader_div: ColorRect
+var reader_scroll: ScrollContainer
+var reader_body_lbl: Label
+var btn_reader_close: Dictionary
+
+var fade_rect: ColorRect
+
 var mode_btns: Dictionary = {}
 var preset_btns: Array[Dictionary] = []
 var scale_btns: Dictionary = {}
@@ -66,6 +129,10 @@ var btn_jump: Dictionary
 var btn_sprint: Dictionary
 
 var crosshair: ColorRect
+var crosshair_halo: Panel
+var crosshair_halo_box: StyleBoxFlat
+var crosshair_ring: Panel
+var crosshair_ring_box: StyleBoxFlat
 var joystick: TouchJoystick
 
 
@@ -109,7 +176,7 @@ func build(p_host: Node, p_root: Control, p_profile: OsProfile, presets: Array) 
 	title_row.add_child(badge_pc)
 
 	brand_sub = Label.new()
-	brand_sub.text = "v2.1 · Fluent Desktop"
+	brand_sub.text = "v3.0 · Fluent Desktop"
 	brand_sub.add_theme_font_size_override("font_size", 10)
 	bv.add_child(brand_sub)
 
@@ -243,6 +310,7 @@ func build(p_host: Node, p_root: Control, p_profile: OsProfile, presets: Array) 
 		pb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		pb.alignment = HORIZONTAL_ALIGNMENT_LEFT
 		pb.clip_text = true
+		pb.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 		var idx := i
 		pb.pressed.connect(func(): host.hud_select_preset(idx))
 		grid.add_child(pb)
@@ -343,13 +411,43 @@ func build(p_host: Node, p_root: Control, p_profile: OsProfile, presets: Array) 
 	iv.add_child(btn_touch["btn"])
 
 	var hint_lbl := Label.new()
-	hint_lbl.text = "Phím: WASD · Shift · Space · Click/Esc chuột\nTab đổi góc · 1–6 · N · T · F2 · F11 · H"
+	hint_lbl.text = "WASD · Shift · Space · Click/Esc chuột\nE Tương tác · C Ngồi · V Bản đồ\nTab · 1–6 · N · T · F2 · F11 · H"
 	hint_lbl.autowrap_mode = TextServer.AUTOWRAP_OFF
 	hint_lbl.add_theme_font_size_override("font_size", 10)
 	insp_labels.append(hint_lbl)
 	iv.add_child(hint_lbl)
 
-	# 6) Desktop optional touch controls (hidden by default)
+	# 6) Compact bottom-left Minimap Card + "Bản đồ [V]" pill
+	minimap_card_box = ThemeTokens.make_box(Color.WHITE, Color.GRAY, 10, 1, 5, 5, 10)
+	minimap_card = PanelContainer.new()
+	minimap_card.add_theme_stylebox_override("panel", minimap_card_box)
+	minimap_card.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
+	minimap_card.grow_horizontal = Control.GROW_DIRECTION_END
+	minimap_card.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	minimap_card.offset_left = 14
+	minimap_card.offset_right = 14
+	minimap_card.offset_bottom = -14
+	minimap_card.offset_top = -14
+	root.add_child(minimap_card)
+
+	var mmv := VBoxContainer.new()
+	mmv.add_theme_constant_override("separation", 5)
+	minimap_card.add_child(mmv)
+
+	minimap_compact = MinimapWidget.new()
+	minimap_compact.custom_minimum_size = Vector2(140, 140)
+	minimap_compact.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	minimap_compact.tooltip_text = "Mở Bản đồ Cổ trấn [V]"
+	minimap_compact.map_toggled.connect(func(): _request_toggle_world_map())
+	mmv.add_child(minimap_compact)
+
+	btn_map_pill = _reg(ThemeTokens.make_btn("Bản đồ [V]", 10, 8, 3, 6))
+	var mp_btn: Button = btn_map_pill["btn"]
+	mp_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	mp_btn.pressed.connect(func(): _request_toggle_world_map())
+	mmv.add_child(mp_btn)
+
+	# 7) Desktop optional touch controls (hidden by default)
 	joystick = TouchJoystick.new()
 	joystick.custom_minimum_size = Vector2(140, 140)
 	joystick.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
@@ -369,7 +467,35 @@ func build(p_host: Node, p_root: Control, p_profile: OsProfile, presets: Array) 
 	(btn_sprint["btn"] as Button).visible = false
 	root.add_child(btn_sprint["btn"])
 
-	# Crosshair
+	# 8) Dynamic Crosshair (dark translucent halo + crisp dot + gold ring when interactable)
+	crosshair_ring_box = StyleBoxFlat.new()
+	crosshair_ring_box.bg_color = Color(0, 0, 0, 0)
+	crosshair_ring_box.set_border_width_all(2)
+	crosshair_ring_box.set_corner_radius_all(999)
+	crosshair_ring_box.shadow_size = 2
+	crosshair_ring_box.shadow_color = Color(0.05, 0.05, 0.08, 0.65)
+	crosshair_ring = Panel.new()
+	crosshair_ring.add_theme_stylebox_override("panel", crosshair_ring_box)
+	crosshair_ring.set_anchors_preset(Control.PRESET_CENTER)
+	crosshair_ring.offset_left = -11; crosshair_ring.offset_top = -11
+	crosshair_ring.offset_right = 11; crosshair_ring.offset_bottom = 11
+	crosshair_ring.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	crosshair_ring.visible = false
+	root.add_child(crosshair_ring)
+
+	crosshair_halo_box = StyleBoxFlat.new()
+	crosshair_halo_box.bg_color = Color(0.05, 0.05, 0.08, 0.54)
+	crosshair_halo_box.set_corner_radius_all(999)
+	crosshair_halo_box.anti_aliasing = true
+	crosshair_halo = Panel.new()
+	crosshair_halo.add_theme_stylebox_override("panel", crosshair_halo_box)
+	crosshair_halo.set_anchors_preset(Control.PRESET_CENTER)
+	crosshair_halo.offset_left = -4; crosshair_halo.offset_top = -4
+	crosshair_halo.offset_right = 4; crosshair_halo.offset_bottom = 4
+	crosshair_halo.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	crosshair_halo.visible = false
+	root.add_child(crosshair_halo)
+
 	crosshair = ColorRect.new()
 	crosshair.size = Vector2(4, 4)
 	crosshair.set_anchors_preset(Control.PRESET_CENTER)
@@ -378,8 +504,274 @@ func build(p_host: Node, p_root: Control, p_profile: OsProfile, presets: Array) 
 	crosshair.visible = false
 	root.add_child(crosshair)
 
+	# 9) Context Interact Prompt Pill (centered slightly below crosshair)
+	interact_box = ThemeTokens.make_box(Color.WHITE, Color.GRAY, 9, 1, 12, 6, 10)
+	interact_pill = PanelContainer.new()
+	interact_pill.add_theme_stylebox_override("panel", interact_box)
+	interact_pill.set_anchors_preset(Control.PRESET_CENTER)
+	interact_pill.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	interact_pill.grow_vertical = Control.GROW_DIRECTION_END
+	interact_pill.offset_top = 34
+	interact_pill.offset_bottom = 34
+	interact_pill.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	interact_pill.visible = false
+	root.add_child(interact_pill)
+
+	var ih := HBoxContainer.new()
+	ih.add_theme_constant_override("separation", 8)
+	ih.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	interact_pill.add_child(ih)
+
+	var ikp := PanelContainer.new()
+	interact_key_box = ThemeTokens.make_box(Color.WHITE, Color(0, 0, 0, 0), 5, 0, 6, 2)
+	ikp.add_theme_stylebox_override("panel", interact_key_box)
+	ikp.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	ikp.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	interact_key_lbl = Label.new()
+	interact_key_lbl.text = "E"
+	interact_key_lbl.add_theme_font_size_override("font_size", 10)
+	interact_key_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	ikp.add_child(interact_key_lbl)
+	ih.add_child(ikp)
+
+	interact_lbl = Label.new()
+	interact_lbl.add_theme_font_size_override("font_size", 12)
+	interact_lbl.autowrap_mode = TextServer.AUTOWRAP_OFF
+	interact_lbl.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	interact_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	ih.add_child(interact_lbl)
+
+	# Subtle state chip (e.g. "[C] Ngồi")
+	state_chip_box = ThemeTokens.make_box(Color.WHITE, Color.GRAY, 8, 1, 10, 4, 6)
+	state_chip = PanelContainer.new()
+	state_chip.add_theme_stylebox_override("panel", state_chip_box)
+	state_chip.set_anchors_preset(Control.PRESET_CENTER)
+	state_chip.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	state_chip.grow_vertical = Control.GROW_DIRECTION_END
+	state_chip.offset_top = 74
+	state_chip.offset_bottom = 74
+	state_chip.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	state_chip.visible = false
+	state_chip_lbl = Label.new()
+	state_chip_lbl.add_theme_font_size_override("font_size", 10)
+	state_chip_lbl.autowrap_mode = TextServer.AUTOWRAP_OFF
+	state_chip_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	state_chip.add_child(state_chip_lbl)
+	root.add_child(state_chip)
+
+	# 10) Expanded World Map Fast Travel Overlay
+	_build_world_map_overlay()
+
+	# 11) Lore / Menu Reader Card
+	_build_reader_overlay()
+
+	# 12) Screen Fade Overlay (highest layer, ignores input)
+	fade_rect = ColorRect.new()
+	fade_rect.set_anchors_preset(Control.PRESET_FULL_RECT)
+	fade_rect.color = Color(0.04, 0.03, 0.06, 0.0)
+	fade_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	fade_rect.visible = false
+	root.add_child(fade_rect)
+
+
+func _build_world_map_overlay() -> void:
+	map_backdrop = ColorRect.new()
+	map_backdrop.set_anchors_preset(Control.PRESET_FULL_RECT)
+	map_backdrop.mouse_filter = Control.MOUSE_FILTER_STOP
+	map_backdrop.visible = false
+	map_backdrop.gui_input.connect(func(ev: InputEvent):
+		if ev is InputEventMouseButton and (ev as InputEventMouseButton).button_index == MOUSE_BUTTON_LEFT and (ev as InputEventMouseButton).pressed:
+			_request_toggle_world_map()
+	)
+	root.add_child(map_backdrop)
+
+	map_modal_box = ThemeTokens.make_box(Color.WHITE, Color.GRAY, 12, 1, 16, 14, 18)
+	map_modal = PanelContainer.new()
+	map_modal.add_theme_stylebox_override("panel", map_modal_box)
+	map_modal.set_anchors_preset(Control.PRESET_CENTER)
+	map_modal.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	map_modal.grow_vertical = Control.GROW_DIRECTION_BOTH
+	map_modal.custom_minimum_size = Vector2(584, 392)
+	map_modal.visible = false
+	root.add_child(map_modal)
+
+	var mv := VBoxContainer.new()
+	mv.add_theme_constant_override("separation", 10)
+	mv.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	mv.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	map_modal.add_child(mv)
+
+	var hdr := HBoxContainer.new()
+	hdr.add_theme_constant_override("separation", 10)
+	mv.add_child(hdr)
+
+	var htv := VBoxContainer.new()
+	htv.add_theme_constant_override("separation", 1)
+	htv.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	hdr.add_child(htv)
+
+	map_title_lbl = Label.new()
+	map_title_lbl.text = "Bản đồ Cổ trấn Huy Châu"
+	map_title_lbl.add_theme_font_size_override("font_size", 14)
+	map_title_lbl.autowrap_mode = TextServer.AUTOWRAP_OFF
+	htv.add_child(map_title_lbl)
+
+	map_sub_lbl = Label.new()
+	map_sub_lbl.text = "Nhấp điểm đánh dấu hoặc chọn khu vực để dịch chuyển · [V/Esc] đóng"
+	map_sub_lbl.add_theme_font_size_override("font_size", 10)
+	map_sub_lbl.autowrap_mode = TextServer.AUTOWRAP_OFF
+	htv.add_child(map_sub_lbl)
+
+	btn_map_close = _reg(ThemeTokens.make_btn("Đóng [V]", 11, 11, 5, 7))
+	(btn_map_close["btn"] as Button).size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	(btn_map_close["btn"] as Button).pressed.connect(func(): _request_toggle_world_map())
+	hdr.add_child(btn_map_close["btn"])
+
+	map_div = ColorRect.new()
+	map_div.custom_minimum_size = Vector2(0, 1)
+	mv.add_child(map_div)
+
+	var body := HBoxContainer.new()
+	body.add_theme_constant_override("separation", 14)
+	body.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	body.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	mv.add_child(body)
+
+	var frame := PanelContainer.new()
+	map_frame_box = ThemeTokens.make_box(Color.WHITE, Color.GRAY, 8, 1, 4, 4)
+	frame.add_theme_stylebox_override("panel", map_frame_box)
+	frame.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	body.add_child(frame)
+
+	minimap_expanded = MinimapWidget.new()
+	minimap_expanded.custom_minimum_size = Vector2(304, 304)
+	minimap_expanded.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	minimap_expanded.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	minimap_expanded.zone_clicked.connect(func(idx: int): _request_fast_travel(idx))
+	frame.add_child(minimap_expanded)
+
+	var rcol := VBoxContainer.new()
+	rcol.custom_minimum_size = Vector2(226, 0)
+	rcol.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	rcol.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	rcol.add_theme_constant_override("separation", 6)
+	body.add_child(rcol)
+
+	map_zones_hdr = Label.new()
+	map_zones_hdr.text = "DỊCH CHUYỂN NHANH"
+	map_zones_hdr.add_theme_font_size_override("font_size", 10)
+	map_zones_hdr.autowrap_mode = TextServer.AUTOWRAP_OFF
+	rcol.add_child(map_zones_hdr)
+
+	map_zones_scroll = ScrollContainer.new()
+	map_zones_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	map_zones_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+	map_zones_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	map_zones_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	rcol.add_child(map_zones_scroll)
+
+	map_zones_vbox = VBoxContainer.new()
+	map_zones_vbox.add_theme_constant_override("separation", 5)
+	map_zones_vbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	map_zones_scroll.add_child(map_zones_vbox)
+
+	var leg := HBoxContainer.new()
+	leg.add_theme_constant_override("separation", 10)
+	rcol.add_child(leg)
+	for item in [
+		[Color(0.18, 0.86, 0.78), "Thuyền"],
+		[Color(0.22, 0.88, 0.48), "Cửa mở"],
+		[Color(0.96, 0.44, 0.22), "Cửa đóng"],
+	]:
+		var li := HBoxContainer.new()
+		li.add_theme_constant_override("separation", 4)
+		var sw := ColorRect.new()
+		sw.color = item[0]
+		sw.custom_minimum_size = Vector2(7, 7)
+		sw.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		li.add_child(sw)
+		var ll := Label.new()
+		ll.text = item[1]
+		ll.add_theme_font_size_override("font_size", 9)
+		ll.autowrap_mode = TextServer.AUTOWRAP_OFF
+		legend_lbls.append(ll)
+		li.add_child(ll)
+		leg.add_child(li)
+
+
+func _build_reader_overlay() -> void:
+	reader_backdrop = ColorRect.new()
+	reader_backdrop.set_anchors_preset(Control.PRESET_FULL_RECT)
+	reader_backdrop.mouse_filter = Control.MOUSE_FILTER_STOP
+	reader_backdrop.visible = false
+	reader_backdrop.gui_input.connect(func(ev: InputEvent):
+		if ev is InputEventMouseButton and (ev as InputEventMouseButton).button_index == MOUSE_BUTTON_LEFT and (ev as InputEventMouseButton).pressed:
+			_request_close_reader()
+	)
+	root.add_child(reader_backdrop)
+
+	reader_modal_box = ThemeTokens.make_box(Color.WHITE, Color.GRAY, 12, 1, 20, 16, 18)
+	reader_modal = PanelContainer.new()
+	reader_modal.add_theme_stylebox_override("panel", reader_modal_box)
+	reader_modal.set_anchors_preset(Control.PRESET_CENTER)
+	reader_modal.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	reader_modal.grow_vertical = Control.GROW_DIRECTION_BOTH
+	reader_modal.custom_minimum_size = Vector2(420, 0)
+	reader_modal.visible = false
+	root.add_child(reader_modal)
+
+	var rv := VBoxContainer.new()
+	rv.add_theme_constant_override("separation", 10)
+	rv.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	reader_modal.add_child(rv)
+
+	var rh := HBoxContainer.new()
+	rh.add_theme_constant_override("separation", 10)
+	rv.add_child(rh)
+
+	reader_accent_bar = ColorRect.new()
+	reader_accent_bar.custom_minimum_size = Vector2(3, 22)
+	reader_accent_bar.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	rh.add_child(reader_accent_bar)
+
+	reader_title_lbl = Label.new()
+	reader_title_lbl.add_theme_font_size_override("font_size", 15)
+	reader_title_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	reader_title_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	rh.add_child(reader_title_lbl)
+
+	reader_div = ColorRect.new()
+	reader_div.custom_minimum_size = Vector2(0, 1)
+	rv.add_child(reader_div)
+
+	reader_scroll = ScrollContainer.new()
+	reader_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	reader_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+	reader_scroll.custom_minimum_size = Vector2(380, 120)
+	reader_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	rv.add_child(reader_scroll)
+
+	reader_body_lbl = Label.new()
+	reader_body_lbl.add_theme_font_size_override("font_size", 12)
+	reader_body_lbl.add_theme_constant_override("line_spacing", 4)
+	reader_body_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	reader_body_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	reader_scroll.add_child(reader_body_lbl)
+
+	var rf := HBoxContainer.new()
+	rv.add_child(rf)
+	var rsp := Control.new()
+	rsp.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	rf.add_child(rsp)
+	btn_reader_close = _reg(ThemeTokens.make_btn("Đóng [E/Esc]", 11, 13, 6, 7))
+	(btn_reader_close["btn"] as Button).pressed.connect(func(): _request_close_reader())
+	rf.add_child(btn_reader_close["btn"])
+
 
 func _reg(e: Dictionary) -> Dictionary:
+	var b: Button = e["btn"]
+	b.autowrap_mode = TextServer.AUTOWRAP_OFF
+	b.text_overrun_behavior = TextServer.OVERRUN_NO_TRIMMING
 	all_btns.append(e)
 	return e
 
@@ -416,13 +808,294 @@ func _vdiv() -> ColorRect:
 	return r
 
 
+func _request_toggle_world_map() -> void:
+	if host and host.has_method("hud_toggle_world_map"):
+		host.hud_toggle_world_map()
+
+
+func _request_fast_travel(idx: int) -> void:
+	if host and host.has_method("hud_fast_travel"):
+		host.hud_fast_travel(idx)
+
+
+func _request_close_reader() -> void:
+	if host and host.has_method("hud_close_reader"):
+		host.hud_close_reader()
+
+
+func _split_prompt(raw: String) -> Dictionary:
+	if raw.begins_with("["):
+		var close_idx := raw.find("] ")
+		if close_idx > 1:
+			return {"key": raw.substr(1, close_idx - 1), "text": raw.substr(close_idx + 2)}
+	return {"key": "E", "text": raw}
+
+
+func setup_world_map(map_shapes: Dictionary, zones: Array) -> void:
+	_zones_data = zones.duplicate(true)
+	if minimap_compact:
+		minimap_compact.setup(map_shapes, zones, false)
+	if minimap_expanded:
+		minimap_expanded.setup(map_shapes, zones, true)
+	_rebuild_zone_buttons()
+	_style_zone_buttons(ThemeTokens.palette(hud_theme))
+	_update_zone_distances(_last_player_pos)
+
+
+func _rebuild_zone_buttons() -> void:
+	if map_zones_vbox == null:
+		return
+	for ch in map_zones_vbox.get_children():
+		ch.queue_free()
+	zone_entries.clear()
+
+	for i in range(_zones_data.size()):
+		var z: Dictionary = _zones_data[i]
+		var zname := str(z.get("name", z.get("short", "Khu " + str(i + 1))))
+		var zp_arr: Array = z.get("pos", [0, 0, 0])
+		var zp := Vector3(float(zp_arr[0]), float(zp_arr[1]), float(zp_arr[2]))
+
+		var b := Button.new()
+		b.focus_mode = Control.FOCUS_NONE
+		b.custom_minimum_size = Vector2(0, 38)
+		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		b.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+		var sn := ThemeTokens.make_box(Color.WHITE, Color.GRAY, 7, 1, 9, 5)
+		var sh := ThemeTokens.make_box(Color.WHITE, Color.GRAY, 7, 1, 9, 5)
+		b.add_theme_stylebox_override("normal", sn)
+		b.add_theme_stylebox_override("hover", sh)
+		b.add_theme_stylebox_override("pressed", sh)
+		var idx := i
+		b.pressed.connect(func(): _request_fast_travel(idx))
+		map_zones_vbox.add_child(b)
+
+		var margin := MarginContainer.new()
+		margin.set_anchors_preset(Control.PRESET_FULL_RECT)
+		margin.add_theme_constant_override("margin_left", 9)
+		margin.add_theme_constant_override("margin_right", 9)
+		margin.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		b.add_child(margin)
+
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 7)
+		row.alignment = BoxContainer.ALIGNMENT_CENTER
+		row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		margin.add_child(row)
+
+		var badge_pc := PanelContainer.new()
+		var badge_box := ThemeTokens.make_box(Color.WHITE, Color(0, 0, 0, 0), 5, 0, 5, 1)
+		badge_pc.add_theme_stylebox_override("panel", badge_box)
+		badge_pc.custom_minimum_size = Vector2(20, 20)
+		badge_pc.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		badge_pc.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		var badge_lbl := Label.new()
+		badge_lbl.text = str(i + 1)
+		badge_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		badge_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		badge_lbl.add_theme_font_size_override("font_size", 10)
+		badge_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		badge_pc.add_child(badge_lbl)
+		row.add_child(badge_pc)
+
+		var name_lbl := Label.new()
+		name_lbl.text = zname
+		name_lbl.add_theme_font_size_override("font_size", 11)
+		name_lbl.autowrap_mode = TextServer.AUTOWRAP_OFF
+		name_lbl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		name_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		name_lbl.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		name_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		row.add_child(name_lbl)
+
+		var dist_lbl := Label.new()
+		dist_lbl.text = "--"
+		dist_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		dist_lbl.add_theme_font_size_override("font_size", 10)
+		dist_lbl.autowrap_mode = TextServer.AUTOWRAP_OFF
+		dist_lbl.custom_minimum_size = Vector2(30, 0)
+		dist_lbl.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		dist_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		row.add_child(dist_lbl)
+
+		zone_entries.append({
+			"btn": b,
+			"n": sn,
+			"h": sh,
+			"badge_box": badge_box,
+			"badge_lbl": badge_lbl,
+			"name_lbl": name_lbl,
+			"dist_lbl": dist_lbl,
+			"idx": i,
+			"pos": zp,
+			"last_m": -1,
+		})
+
+
+func _style_zone_buttons(p: Dictionary) -> void:
+	var act_txt: Color = p["btn_active_text"]
+	for ze in zone_entries:
+		var is_act := (int(ze["idx"]) == active_zone_idx)
+		var sn: StyleBoxFlat = ze["n"]
+		var sh: StyleBoxFlat = ze["h"]
+		var bb: StyleBoxFlat = ze["badge_box"]
+		var bl: Label = ze["badge_lbl"]
+		var nl: Label = ze["name_lbl"]
+		var dl: Label = ze["dist_lbl"]
+		if is_act:
+			sn.bg_color = p["btn_active"]
+			sn.border_color = p["btn_active"]
+			sh.bg_color = p["btn_active"]
+			sh.border_color = p["btn_active"]
+			bb.bg_color = Color(act_txt.r, act_txt.g, act_txt.b, 0.22)
+			bl.add_theme_color_override("font_color", act_txt)
+			nl.add_theme_color_override("font_color", act_txt)
+			dl.add_theme_color_override("font_color", Color(act_txt.r, act_txt.g, act_txt.b, 0.88))
+		else:
+			sn.bg_color = p["card_item_bg"]
+			sn.border_color = p["card_item_border"]
+			sh.bg_color = p["btn_hover"]
+			sh.border_color = p["panel_border"]
+			bb.bg_color = p["keycap_bg"]
+			bl.add_theme_color_override("font_color", p["accent"])
+			nl.add_theme_color_override("font_color", p["text"])
+			dl.add_theme_color_override("font_color", p["text_muted"])
+
+
+func _update_zone_distances(p_pos: Vector3) -> void:
+	for ze in zone_entries:
+		var zp: Vector3 = ze["pos"]
+		var d := int(round(Vector2(p_pos.x - zp.x, p_pos.z - zp.z).length()))
+		if d != int(ze["last_m"]):
+			ze["last_m"] = d
+			(ze["dist_lbl"] as Label).text = "%dm" % d
+
+
+func update_minimap(player_pos: Vector3, player_yaw: float, boat_pos: Vector3, doors_state: Array, fade_alpha: float) -> void:
+	_last_player_pos = player_pos
+	_last_player_yaw = player_yaw
+	_last_boat_pos = boat_pos
+	_last_doors_state = doors_state
+	_last_fade_alpha = clampf(fade_alpha, 0.0, 1.0)
+
+	if fade_rect:
+		var c := fade_rect.color
+		fade_rect.color = Color(c.r, c.g, c.b, _last_fade_alpha)
+		fade_rect.visible = _last_fade_alpha > 0.004
+
+	if minimap_compact:
+		minimap_compact.active_zone_idx = active_zone_idx
+		minimap_compact.update_state(player_pos, player_yaw, boat_pos, doors_state, hud_theme)
+	if minimap_expanded and world_map_open:
+		minimap_expanded.active_zone_idx = active_zone_idx
+		minimap_expanded.update_state(player_pos, player_yaw, boat_pos, doors_state, hud_theme)
+		_update_zone_distances(player_pos)
+
+
+func set_world_map_open(open: bool) -> void:
+	world_map_open = open
+	if map_backdrop:
+		map_backdrop.visible = open
+	if map_modal:
+		map_modal.visible = open
+	if open and minimap_expanded:
+		minimap_expanded.active_zone_idx = active_zone_idx
+		minimap_expanded.update_state(_last_player_pos, _last_player_yaw, _last_boat_pos, _last_doors_state, hud_theme)
+		_update_zone_distances(_last_player_pos)
+	_refresh_overlay_visibility()
+
+
+func show_reader(title: String, body: String) -> void:
+	if title.is_empty():
+		reader_open = false
+		if reader_backdrop:
+			reader_backdrop.visible = false
+		if reader_modal:
+			reader_modal.visible = false
+		_refresh_overlay_visibility()
+		return
+	reader_open = true
+	reader_title_lbl.text = title
+	reader_body_lbl.text = body
+	var max_sh := minf(260.0, maxf(96.0, _last_vs.y - 220.0))
+	var est_lines := maxi(3, int(ceil(float(body.length()) / 48.0)) + body.count("\n"))
+	reader_scroll.custom_minimum_size = Vector2(minf(380.0, maxf(240.0, _last_vs.x - 88.0)), clampf(float(est_lines) * 20.0 + 14.0, 96.0, max_sh))
+	if reader_backdrop:
+		reader_backdrop.visible = true
+	if reader_modal:
+		reader_modal.visible = true
+	_refresh_overlay_visibility()
+
+
+func _refresh_overlay_visibility() -> void:
+	var show_reticle := (_last_vm == 0 or _last_vm == 1) and (not _last_collapsed) and (not world_map_open) and (not reader_open)
+	if crosshair_halo:
+		crosshair_halo.visible = show_reticle
+	if crosshair:
+		crosshair.visible = show_reticle
+	if crosshair_ring:
+		crosshair_ring.visible = show_reticle and _last_has_interact
+	if interact_pill:
+		interact_pill.visible = (not _last_collapsed) and (not world_map_open) and (not reader_open) and (not _last_prompt_text.is_empty())
+	if state_chip:
+		state_chip.visible = (not _last_collapsed) and (not world_map_open) and (not reader_open) and (not _last_state_text.is_empty())
+	if minimap_card:
+		minimap_card.visible = (not _last_collapsed) and (not world_map_open) and (not reader_open)
+
+
+func _update_crosshair_style(p: Dictionary) -> void:
+	if crosshair == null or crosshair_ring == null:
+		return
+	var active := _last_has_interact
+	var sz := 6.0 if active else 4.0
+	var half := sz * 0.5
+	crosshair.offset_left = -half
+	crosshair.offset_top = -half
+	crosshair.offset_right = half
+	crosshair.offset_bottom = half
+	if crosshair_halo:
+		var hhalf := 5.0 if active else 4.0
+		crosshair_halo.offset_left = -hhalf
+		crosshair_halo.offset_top = -hhalf
+		crosshair_halo.offset_right = hhalf
+		crosshair_halo.offset_bottom = hhalf
+		crosshair_halo_box.bg_color = Color(0.05, 0.05, 0.08, 0.72 if active else (0.56 if _last_vm == 0 else 0.46))
+	if active:
+		crosshair.color = Color(1.0, 0.94, 0.78, 1.0)
+	else:
+		crosshair.color = Color(1.0, 0.99, 0.96, 0.92 if _last_vm == 0 else 0.80)
+	var gold: Color = p["accent_gold"]
+	crosshair_ring_box.border_color = Color(gold.r, gold.g, gold.b, 0.92)
+
+
 func apply_theme(theme_id: int) -> void:
 	hud_theme = theme_id
 	var p := ThemeTokens.palette(theme_id)
-	for bx in [brand_box, dock_box, insp_box, stats_box, caption_box]:
+	for bx in [brand_box, dock_box, insp_box, stats_box, caption_box, minimap_card_box]:
 		bx.bg_color = p["panel_bg"]
 		bx.border_color = p["panel_border"]
 		bx.shadow_color = p["shadow"]
+	for mbx in [map_modal_box, reader_modal_box]:
+		mbx.bg_color = p["modal_bg"]
+		mbx.border_color = p["panel_border"]
+		mbx.shadow_color = p["shadow"]
+	map_frame_box.bg_color = p["panel_alt"]
+	map_frame_box.border_color = p["panel_border"]
+	interact_box.bg_color = p["prompt_bg"]
+	interact_box.border_color = p["accent_gold"]
+	interact_box.shadow_color = p["shadow"]
+	interact_key_box.bg_color = p["btn_active"]
+	interact_key_lbl.add_theme_color_override("font_color", p["btn_active_text"])
+	interact_lbl.add_theme_color_override("font_color", p["text"])
+	state_chip_box.bg_color = p["panel_bg"]
+	state_chip_box.border_color = p["panel_border"]
+	state_chip_box.shadow_color = p["shadow"]
+	state_chip_lbl.add_theme_color_override("font_color", p["text_muted"])
+
+	map_backdrop.color = p["overlay_dim"]
+	reader_backdrop.color = p["overlay_dim"]
+	var fc: Color = p["fade_col"]
+	fade_rect.color = Color(fc.r, fc.g, fc.b, _last_fade_alpha)
+
 	win_badge_box.bg_color = p["badge_bg"]
 	win_badge_lbl.add_theme_color_override("font_color", p["accent"])
 	brand_title.add_theme_color_override("font_color", p["accent"])
@@ -432,22 +1105,42 @@ func apply_theme(theme_id: int) -> void:
 	insp_header.add_theme_color_override("font_color", p["accent"])
 	insp_time_val.add_theme_color_override("font_color", p["text_muted"])
 	insp_sens_val.add_theme_color_override("font_color", p["text_muted"])
+	map_title_lbl.add_theme_color_override("font_color", p["accent"])
+	map_sub_lbl.add_theme_color_override("font_color", p["text_muted"])
+	map_zones_hdr.add_theme_color_override("font_color", p["text_muted"])
+	map_div.color = p["hairline"]
+	for ll in legend_lbls:
+		ll.add_theme_color_override("font_color", p["text_muted"])
+	reader_accent_bar.color = p["accent_gold"]
+	reader_title_lbl.add_theme_color_override("font_color", p["accent"])
+	reader_div.color = p["hairline"]
+	reader_body_lbl.add_theme_color_override("font_color", p["text"])
+
 	for l in insp_labels:
 		l.add_theme_color_override("font_color", p["text_muted"])
 	for d in insp_dividers:
 		d.color = p["hairline"]
 	for sl in [insp_time_sl, insp_vol_sl, insp_sens_sl]:
 		ThemeTokens.style_slider(sl, p)
-	ThemeTokens.style_scrollbar(insp_scroll, p)
-	crosshair.color = p["accent"]
+	for sc in [insp_scroll, map_zones_scroll, reader_scroll]:
+		ThemeTokens.style_vscrollbar(sc, p)
+	_update_crosshair_style(p)
 	if joystick:
 		joystick.apply_colors(p["joy_fill"], p["joy_line"], p["joy_inner"], p["joy_knob"], p["joy_edge"])
 	for e in all_btns:
 		ThemeTokens.style_btn(e, p, bool(e["active"]))
+	_style_zone_buttons(p)
+	if minimap_compact:
+		minimap_compact.hud_theme = theme_id
+		minimap_compact.queue_redraw()
+	if minimap_expanded:
+		minimap_expanded.hud_theme = theme_id
+		minimap_expanded.queue_redraw()
 	(btn_theme["btn"] as Button).text = "Sakura" if theme_id == 0 else "Tối"
 
 
 func apply_safe_area(_insets: Vector4, vs: Vector2) -> void:
+	_last_vs = vs
 	brand_chip.position = Vector2(14, 14)
 	stats_pill.position = Vector2(14, 62)
 	var cw := 280.0
@@ -460,11 +1153,24 @@ func apply_safe_area(_insets: Vector4, vs: Vector2) -> void:
 		inspector.offset_right = -14
 		inspector.offset_top = 56
 		inspector.offset_bottom = 56 + target_h
+	if minimap_card:
+		var mm_by := -230 if _last_touch_vis else -14
+		minimap_card.offset_left = 14
+		minimap_card.offset_right = 14
+		minimap_card.offset_bottom = mm_by
+		minimap_card.offset_top = mm_by
 	if caption_pill:
-		caption_pill.offset_left = 140
-		caption_pill.offset_right = -(300 if panel_open else 140)
+		caption_pill.offset_left = 182
+		caption_pill.offset_right = -(300 if panel_open else 182)
 		caption_pill.offset_bottom = -64
 		caption_pill.offset_top = -90
+	if map_modal:
+		var mw := minf(584.0, maxf(460.0, vs.x - 36.0))
+		var mh := minf(392.0, maxf(330.0, vs.y - 36.0))
+		map_modal.custom_minimum_size = Vector2(mw, mh)
+	if reader_modal:
+		var rw := minf(440.0, maxf(300.0, vs.x - 48.0))
+		reader_modal.custom_minimum_size = Vector2(rw, 0)
 	if joystick:
 		joystick.offset_left = 20
 		joystick.offset_right = 160
@@ -481,59 +1187,111 @@ func apply_safe_area(_insets: Vector4, vs: Vector2) -> void:
 
 func sync_state(st: Dictionary) -> void:
 	var p := ThemeTokens.palette(hud_theme)
-	var vm: int = st["view_mode"]
-	var collapsed: bool = st["collapsed"]
-	var show_touch: bool = st["show_touch"]
+	var vm: int = int(st.get("view_mode", 0))
+	var collapsed: bool = bool(st.get("collapsed", false))
+	var show_touch: bool = bool(st.get("show_touch", false))
+	var raw_prompt: String = str(st.get("interact_prompt", ""))
+	var is_crouching: bool = bool(st.get("is_crouching", false))
+	var is_seated: bool = bool(st.get("is_seated", false))
+	var in_boat: bool = bool(st.get("in_boat", false))
+	var map_open: bool = bool(st.get("world_map_open", world_map_open))
+	var zidx: int = int(st.get("active_zone_idx", active_zone_idx))
+
+	_last_vm = vm
+	_last_collapsed = collapsed
+
+	if zidx != active_zone_idx:
+		active_zone_idx = zidx
+		_style_zone_buttons(p)
+		if minimap_compact:
+			minimap_compact.active_zone_idx = active_zone_idx
+		if minimap_expanded:
+			minimap_expanded.active_zone_idx = active_zone_idx
+
+	if map_open != world_map_open:
+		set_world_map_open(map_open)
 
 	brand_chip.visible = not collapsed
 	(btn_fps_tog["btn"] as Button).visible = not collapsed
 	(btn_fs["btn"] as Button).visible = not collapsed
 	dock_panel.visible = not collapsed
 	inspector.visible = panel_open and not collapsed
-	caption_pill.visible = (not collapsed) and (not str(st["caption"]).is_empty())
-	caption_lbl.text = str(st["caption"])
-	brand_sub.text = str(st["preset_name"]) if not str(st["preset_name"]).is_empty() else "v2.1 · Fluent Desktop"
+	caption_pill.visible = (not collapsed) and (not str(st.get("caption", "")).is_empty())
+	caption_lbl.text = str(st.get("caption", ""))
+	var pname := str(st.get("preset_name", ""))
+	brand_sub.text = pname if not pname.is_empty() else "v3.0 · Fluent Desktop"
 
-	var touch_vis := show_touch and (vm != 2) and not collapsed
+	var touch_vis := show_touch and (vm != 2) and not collapsed and (not world_map_open) and (not reader_open)
+	_last_touch_vis = touch_vis
 	joystick.visible = touch_vis
 	(btn_jump["btn"] as Button).visible = touch_vis
 	(btn_sprint["btn"] as Button).visible = touch_vis
-	(btn_sprint["btn"] as Button).text = "Chạy: Bật" if st["touch_sprint"] else "Chạy"
-	ThemeTokens.style_btn(btn_sprint, p, bool(st["touch_sprint"]))
+	(btn_sprint["btn"] as Button).text = "Chạy: Bật" if bool(st.get("touch_sprint", false)) else "Chạy"
+	ThemeTokens.style_btn(btn_sprint, p, bool(st.get("touch_sprint", false)))
+	if minimap_card:
+		var mm_by := -230 if touch_vis else -14
+		minimap_card.offset_bottom = mm_by
+		minimap_card.offset_top = mm_by
 
 	for m in mode_btns:
 		ThemeTokens.style_btn(mode_btns[m], p, int(m) == vm)
 	for i in range(preset_btns.size()):
-		ThemeTokens.style_btn(preset_btns[i], p, i == int(st["preset_idx"]))
+		ThemeTokens.style_btn(preset_btns[i], p, i == int(st.get("preset_idx", -1)))
 
-	var n: float = st["night"]
+	var n: float = float(st.get("night", 0.08))
 	insp_time_sl.set_value_no_signal(n)
 	insp_time_val.text = "%d%%" % int(round(n * 100.0))
 	(btn_sun["btn"] as Button).text = "Đêm → Sáng" if n > 0.5 else "Sáng → Đêm"
-	ThemeTokens.style_btn(btn_auto, p, bool(st["auto_tour"]))
-	(btn_auto["btn"] as Button).text = "Dừng" if st["auto_tour"] else "Auto"
+	ThemeTokens.style_btn(btn_auto, p, bool(st.get("auto_tour", false)))
+	(btn_auto["btn"] as Button).text = "Dừng" if bool(st.get("auto_tour", false)) else "Auto"
 	ThemeTokens.style_btn(btn_insp, p, panel_open)
-	ThemeTokens.style_btn(btn_gfx, p, bool(st["high_quality"]))
-	(btn_gfx["btn"] as Button).text = "Đồ họa: Cao" if st["high_quality"] else "Đồ họa: Nhẹ"
-	ThemeTokens.style_btn(btn_vsync, p, bool(st["vsync"]))
-	(btn_vsync["btn"] as Button).text = "VSync: Bật" if st["vsync"] else "VSync: Tắt"
-	(btn_audio["btn"] as Button).text = "Âm: Tắt" if st["audio_muted"] else "Âm: Bật"
-	insp_vol_sl.set_value_no_signal(float(st["volume"]))
-	insp_sens_sl.set_value_no_signal(float(st["mouse_sens"]))
-	insp_sens_val.text = "%.1fx" % (float(st["mouse_sens"]) / 0.0044)
+	ThemeTokens.style_btn(btn_map_pill, p, world_map_open)
+	ThemeTokens.style_btn(btn_gfx, p, bool(st.get("high_quality", true)))
+	(btn_gfx["btn"] as Button).text = "Đồ họa: Cao" if bool(st.get("high_quality", true)) else "Đồ họa: Nhẹ"
+	ThemeTokens.style_btn(btn_vsync, p, bool(st.get("vsync", true)))
+	(btn_vsync["btn"] as Button).text = "VSync: Bật" if bool(st.get("vsync", true)) else "VSync: Tắt"
+	(btn_audio["btn"] as Button).text = "Âm: Tắt" if bool(st.get("audio_muted", false)) else "Âm: Bật"
+	insp_vol_sl.set_value_no_signal(float(st.get("volume", 0.75)))
+	insp_sens_sl.set_value_no_signal(float(st.get("mouse_sens", 0.0044)))
+	insp_sens_val.text = "%.1fx" % (float(st.get("mouse_sens", 0.0044)) / 0.0044)
 	ThemeTokens.style_btn(btn_touch, p, show_touch)
 	(btn_touch["btn"] as Button).text = "Ẩn nút cảm ứng" if show_touch else "Bật nút cảm ứng"
-	ThemeTokens.style_btn(btn_fps_tog, p, bool(st["stats_visible"]))
-	stats_pill.visible = bool(st["stats_visible"]) and not collapsed
+	ThemeTokens.style_btn(btn_fps_tog, p, bool(st.get("stats_visible", false)))
+	stats_pill.visible = bool(st.get("stats_visible", false)) and not collapsed
 	(btn_hide["btn"] as Button).text = "Mở HUD" if collapsed else "Ẩn HUD"
 
-	var sc_key := int(round(float(st["render_scale"]) * 100.0))
+	var sc_key := int(round(float(st.get("render_scale", 1.0)) * 100.0))
 	for k in scale_btns:
 		ThemeTokens.style_btn(scale_btns[k], p, int(k) == sc_key)
 	for k in fps_btns:
-		ThemeTokens.style_btn(fps_btns[k], p, int(k) == int(st["fps_cap"]))
+		ThemeTokens.style_btn(fps_btns[k], p, int(k) == int(st.get("fps_cap", 0)))
 
-	crosshair.visible = bool(st["mouse_captured"]) and (vm == 0)
+	# Context interact prompt pill & crosshair reticle
+	var eff_prompt := raw_prompt
+	if eff_prompt.is_empty():
+		if in_boat:
+			eff_prompt = "[E] Rời thuyền"
+		elif is_seated:
+			eff_prompt = "[E] Đứng dậy"
+	_last_has_interact = not raw_prompt.is_empty()
+	_last_prompt_text = eff_prompt
+	if not eff_prompt.is_empty():
+		var parts := _split_prompt(eff_prompt)
+		interact_key_lbl.text = str(parts["key"])
+		interact_lbl.text = str(parts["text"])
+
+	var chips: PackedStringArray = []
+	if is_crouching:
+		chips.append("[C] Ngồi")
+	if in_boat:
+		chips.append("Đang chèo thuyền")
+	elif is_seated:
+		chips.append("Đang ngồi nghỉ")
+	_last_state_text = " · ".join(chips)
+	state_chip_lbl.text = _last_state_text
+
+	_update_crosshair_style(p)
+	_refresh_overlay_visibility()
 
 
 func set_stats_text(txt: String) -> void:

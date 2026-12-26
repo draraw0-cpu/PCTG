@@ -7,6 +7,10 @@ Covers:
   3. 3P raycast spring-arm collision near canal, courtyard, bridge, and shop walls
   4. Tour-to-1P CapsuleShape3D overlap & canal/pond fallback safety
   5. Multi-touch (index=0 TouchJoystick drag-outside + index=1 look drag) release order
+  6. v3.0 Crouch capsule resize (1.65 <-> 1.05) via hud_toggle_crouch()
+  7. v3.0 Fast travel safety across all meta["zones"] (<=0.5m landing + no wall overlap)
+  8. v3.0 Hinged door collider open/walk-through (Door_Teahouse_L/R closed blocks, open clears)
+  9. v3.0 Arch bridge elevation walk via physics move_and_slide (peak y > 0.45, not flat y=0)
 """
 
 from __future__ import annotations
@@ -25,6 +29,11 @@ CHALLENGE_GD = r'''extends SceneTree
 var _frames := 0
 var _main: Node = null
 var _stage := 0
+var _door_wait := 0
+var _door_done_ticks := 0
+var _bridge_ticks := 0
+var _bridge_peak_y := -99.0
+var _bridge_min_y := 99.0
 var _failures: Array[String] = []
 
 func _check(cond: bool, msg: String) -> void:
@@ -64,7 +73,19 @@ func _snapshot_quality() -> Dictionary:
 		"use_planar": float(wms[0].get_shader_parameter("use_planar")) if wms.size() > 0 else -1.0,
 	}
 
-func _process(_delta: float) -> bool:
+func _find_door(door_name: String) -> Dictionary:
+	var doors_arr: Array = _main.get("doors")
+	for d in doors_arr:
+		if str(d.get("name", "")) == door_name:
+			return d
+	return {}
+
+func _ray_wall(from_p: Vector3, to_p: Vector3) -> Dictionary:
+	var q := PhysicsRayQueryParameters3D.create(from_p, to_p)
+	q.collision_mask = 1
+	return root.get_world_3d().direct_space_state.intersect_ray(q)
+
+func _physics_process(_delta: float) -> bool:
 	_frames += 1
 	if _frames < 4:
 		return false
@@ -200,17 +221,130 @@ func _process(_delta: float) -> bool:
 		_main.call("_input", t1_up)
 		_check(int(_main.get("drag_touch_idx")) == -1, "index=1 release left stuck drag_touch_idx")
 
-		if _failures.is_empty():
-			print("REGRESSION_PROBE_OK")
-		_main.queue_free()
-		_main = null
+		# 6. v3.0 Crouch capsule resize (1.65 <-> 1.05)
+		_main.call("hud_fast_travel", 0)
+		var cap: CapsuleShape3D = _main.get("player_cap") as CapsuleShape3D
+		_check(cap != null, "player_cap must exist")
+		if cap != null:
+			_check(absf(cap.height - 1.65) < 0.05, "initial standing capsule height mismatch: %.3f" % cap.height)
+			_main.call("hud_toggle_crouch")
+			_check(bool(_main.get("is_crouching")) == true, "hud_toggle_crouch failed to enter crouch")
+			_check(absf(cap.height - 1.05) < 0.05, "crouch capsule height mismatch: %.3f" % cap.height)
+			_main.call("hud_toggle_crouch")
+			_check(bool(_main.get("is_crouching")) == false, "hud_toggle_crouch failed to restore stand")
+			_check(absf(cap.height - 1.65) < 0.05, "restored capsule height mismatch: %.3f" % cap.height)
+
+		# 7. v3.0 Fast travel safety for every zone in meta["zones"]
+		var zones_arr: Array = _main.get("meta").get("zones", [])
+		_check(zones_arr.size() >= 6, "expected >=6 fast-travel zones, got %d" % zones_arr.size())
+		var pcol: CollisionShape3D = _main.get("player_col") as CollisionShape3D
+		var space := root.get_world_3d().direct_space_state
+		for zidx in range(zones_arr.size()):
+			var z: Dictionary = zones_arr[zidx]
+			var zp: Array = z.get("pos", [])
+			_check(zp.size() == 3, "zone[%d] missing 3D pos" % zidx)
+			if zp.size() != 3:
+				continue
+			var target := Vector3(float(zp[0]), maxf(float(zp[1]), 0.02), float(zp[2]))
+			_main.call("hud_fast_travel", zidx)
+			_check(not bool(_main.get("in_boat")) and not bool(_main.get("is_seated")), "zone[%d] left boat/seat active" % zidx)
+			if pcol != null:
+				_check(not pcol.disabled, "zone[%d] left player_col disabled" % zidx)
+			var land_dist := player.position.distance_to(target)
+			_check(land_dist <= 0.5, "zone[%d] (%s) landed %.3fm from target %s -> %s" % [zidx, str(z.get("id", "")), land_dist, str(target), str(player.position)])
+			var qcap := CapsuleShape3D.new()
+			qcap.radius = 0.35
+			qcap.height = 1.65
+			var sq := PhysicsShapeQueryParameters3D.new()
+			sq.shape = qcap
+			sq.collision_mask = 1
+			sq.transform = Transform3D(Basis.IDENTITY, player.global_position + Vector3(0.0, 0.95, 0.0))
+			sq.exclude = [player.get_rid()]
+			var hits := space.intersect_shape(sq, 1)
+			_check(hits.is_empty(), "zone[%d] (%s) overlaps wall collider at %s" % [zidx, str(z.get("id", "")), str(player.global_position)])
+
+		# 8a. v3.0 Hinged door collider check (closed blocks raycast across z=-19.8 into z=-22.6)
+		var all_doors: Array = _main.get("doors")
+		_check(all_doors.size() == 6, "expected 6 hinged doors, got %d" % all_doors.size())
+		var dl := _find_door("Door_Teahouse_L")
+		var dr := _find_door("Door_Teahouse_R")
+		_check(not dl.is_empty() and not dr.is_empty(), "missing Door_Teahouse_L or Door_Teahouse_R in main.doors")
+		if not dl.is_empty() and not dr.is_empty():
+			var hit_l := _ray_wall(Vector3(0.35, 1.2, -18.6), Vector3(0.35, 1.2, -22.6))
+			var hit_r := _ray_wall(Vector3(1.25, 1.2, -18.6), Vector3(1.25, 1.2, -22.6))
+			_check(not hit_l.is_empty() and hit_l.get("collider") == dl.get("body"), "closed Door_Teahouse_L failed to block raycast: %s" % str(hit_l))
+			_check(not hit_r.is_empty() and hit_r.get("collider") == dr.get("body"), "closed Door_Teahouse_R failed to block raycast: %s" % str(hit_r))
+			_check(bool(_main.call("_toggle_door_by_name", "Door_Teahouse_L")), "failed to toggle Door_Teahouse_L")
+			_check(bool(_main.call("_toggle_door_by_name", "Door_Teahouse_R")), "failed to toggle Door_Teahouse_R")
+
+		_door_wait = 0
+		_door_done_ticks = 0
 		_stage = 1
 		return false
 
 	if _stage == 1:
+		# 8b. Wait for door open tween (~0.42s) + physics server transform sync
+		_door_wait += 1
+		var dl := _find_door("Door_Teahouse_L")
+		var dr := _find_door("Door_Teahouse_R")
+		var tw_l: Tween = dl.get("tween", null) as Tween
+		var tw_r: Tween = dr.get("tween", null) as Tween
+		var busy := (tw_l != null and tw_l.is_valid() and tw_l.is_running()) or (tw_r != null and tw_r.is_valid() and tw_r.is_running())
+		if not busy:
+			_door_done_ticks += 1
+		if _door_done_ticks < 3 and _door_wait < 140:
+			return false
+		_check(not busy, "teahouse door open tween did not finish within 140 physics ticks")
+		var open_l := _ray_wall(Vector3(0.35, 1.2, -18.6), Vector3(0.35, 1.2, -22.6))
+		var open_c := _ray_wall(Vector3(0.80, 1.2, -18.6), Vector3(0.80, 1.2, -22.6))
+		var open_r := _ray_wall(Vector3(1.25, 1.2, -18.6), Vector3(1.25, 1.2, -22.6))
+		_check(open_l.is_empty(), "open Door_Teahouse_L still blocked raycast at x=0.35: %s" % str(open_l))
+		_check(open_c.is_empty(), "open teahouse doorway blocked raycast at x=0.80: %s" % str(open_c))
+		_check(open_r.is_empty(), "open Door_Teahouse_R still blocked raycast at x=1.25: %s" % str(open_r))
+
+		# 9. Prepare v3.0 Arch bridge elevation walk (x=-2.4 -> 0.0 -> 2.4 at z=-15.8)
+		var player: CharacterBody3D = _main.get("player")
+		_main.call("_set_view_mode", 0)
+		_main.set("world_map_open", false)
+		_main.set("reader_open", false)
+		_main.set("is_crouching", false)
+		_main.set("in_boat", false)
+		_main.set("is_seated", false)
+		player.global_position = Vector3(-2.4, 0.22, -15.8)
+		player.velocity = Vector3.ZERO
+		_main.set("cam_yaw", -PI * 0.5)
+		_main.set("cam_pitch", 0.0)
+		_main.set("joy_vec", Vector2(0.0, -1.0))
+		_bridge_ticks = 0
+		_bridge_peak_y = -99.0
+		_bridge_min_y = 99.0
 		_stage = 2
 		return false
-	if _stage >= 2:
+
+	if _stage == 2:
+		var player: CharacterBody3D = _main.get("player")
+		_bridge_ticks += 1
+		if _bridge_ticks >= 2:
+			_bridge_peak_y = maxf(_bridge_peak_y, player.global_position.y)
+			_bridge_min_y = minf(_bridge_min_y, player.global_position.y)
+		if player.global_position.x < 2.4 and _bridge_ticks < 240:
+			return false
+		_main.set("joy_vec", Vector2.ZERO)
+		_check(player.global_position.x >= 2.2, "arch bridge walk stalled at x=%.3f (ticks=%d, y=%.3f)" % [player.global_position.x, _bridge_ticks, player.global_position.y])
+		_check(_bridge_peak_y > 0.45, "arch bridge deck appears flat (peak_y=%.3f <= 0.45)" % _bridge_peak_y)
+		_check(_bridge_min_y > -0.25, "player fell below bridge into canal (min_y=%.3f)" % _bridge_min_y)
+
+		if _failures.is_empty():
+			print("REGRESSION_PROBE_OK (bridge_peak_y=%.3f)" % _bridge_peak_y)
+		_main.queue_free()
+		_main = null
+		_stage = 3
+		return false
+
+	if _stage == 3:
+		_stage = 4
+		return false
+	if _stage >= 4:
 		quit(0 if _failures.is_empty() else 10)
 		return true
 	return false
@@ -267,7 +401,7 @@ def main() -> int:
             print(f"FAIL: regression probe rc={proc.returncode}\n{proc.stdout}")
             return 1
 
-        print("PASS: All PCTG boundary, security, quality-tier, 3P/1P collision, and multi-touch regressions passed.")
+        print("PASS: All PCTG v3.0 boundary, security, quality-tier, 3P/1P collision, multi-touch, crouch, fast-travel, door, and arch-bridge regressions passed.")
         return 0
     finally:
         shutil.rmtree(base, ignore_errors=True)
