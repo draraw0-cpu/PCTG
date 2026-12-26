@@ -56,12 +56,17 @@ Bản đồ 3D tương tác cổ trấn phong cách Huy Châu (Vụ Nữ Châu /
 ### Windows — Fluent / Mica Desktop UI
 - **Bố cục:** Brand chip góc trái trên (logo + badge `WIN`), cụm tiện ích góc phải trên (FPS, `F11`, Ẩn HUD), **Bottom Dock** nổi căn giữa (đổi chế độ `1P` / `3P` / `Tour`, Hoàng hôn/Đêm, Auto Tour, nút `Cài đặt [F2]`), và **right Inspector Flyout** (`F2`) gồm 6 thẻ preset phím số, thanh thời gian, Render Scale, giới hạn FPS, VSync, MSAA/Chất lượng, âm lượng và độ nhạy chuột.
 - **Tối ưu GPU thực tế (`OsProfile`):** tự phát hiện GPU tích hợp (Intel/UHD/llvmpipe) hay GPU rời — `refl_scale` `0.42`/`0.50`, `refl_cap` `512`/`640`, `refl_interval` `3`/`2`, `shadow_size` `2048`, `render_scale` `0.90`/`1.0`, MSAA tắt/`2X`, đom đóm `48`/`64`, cánh hoa `24`/`34`.
-- **Gói phát hành:** `CoTranHuyChau-windows-x86_64.zip` gồm `CoTranHuyChau.exe` (đã nhúng `.ico` 7 khung + metadata qua `rcedit-x64.exe` v2.0.0), `CoTranHuyChau.pck` (giữ cạnh `.exe`), `icon.png`, `README.md`.
+- **Tải về trực tiếp (không bọc `.zip`):** tải cả `CoTranHuyChau.exe` (đã nhúng `.ico` 7 khung + metadata phiên bản `4.1.0.0` qua `rcedit-x64.exe` v2.0.0) và `CoTranHuyChau.pck` đặt **cùng một thư mục**, rồi mở trực tiếp `CoTranHuyChau.exe` (giữ `binary_format/embed_pck=false` để tránh `rcedit` làm hỏng đuôi `GDPC`).
 
 ### Linux — GNOME 46 / Libadwaita Desktop UI
 - **Bố cục:** **HeaderBar dạng viên thuốc** nổi trên giữa (logo, nhãn `Wayland`/`X11`, bộ chọn `1P | 3P | Tour`, nút mở menu), **thanh dọc scene rail bên trái** (`01–06` + Auto Tour), **Popover menu** góc phải trên (`F2` — thông tin GPU/display server, Chất lượng, Render Scale, Ánh sáng, Âm thanh, FPS cap, Theme), và thanh trạng thái phím tắt mảnh ở đáy.
 - **Tối ưu GPU & Display Server:** tự nhận diện `Wayland`/`X11` và iGPU Intel/Mesa — `refl_scale` `0.36`/`0.44`, `refl_cap` `448`/`576`, `refl_interval` `4`/`2`, `shadow_size` `1024`/`2048`, `render_scale` `0.85`/`1.0`, MSAA tắt/`2X`, đom đóm `40`/`58`, cánh hoa `20`/`30`, cap `60 FPS`, VSync bật.
-- **Cài đặt & gỡ sạch từ gói `.tar.gz`:**
+- **Chạy ngay với bản AppImage (độc lập 1 file, không bọc `.zip`):**
+  ```bash
+  chmod +x CoTranHuyChau-x86_64.AppImage
+  ./CoTranHuyChau-x86_64.AppImage
+  ```
+- **Cài đặt & gỡ sạch từ gói `.tar.gz` (tùy chọn, không bọc `.zip`):**
   ```bash
   tar -xzf CoTranHuyChau-linux-x86_64.tar.gz -C ~/Games/CoTranHuyChau
   cd ~/Games/CoTranHuyChau
@@ -108,12 +113,12 @@ Bản đồ 3D tương tác cổ trấn phong cách Huy Châu (Vụ Nữ Châu /
 - **`Đồ họa: Nhẹ`**: Phản chiếu giải tích siêu nhẹ, tắt shadow, `warm_lights`, glow, particles & MSAA (vẫn giữ đèn lồng nhân vật ở góc `3P`) — phù hợp máy yếu & tiết kiệm pin.
 
 ## Build tự động trên GitHub Actions (Windows, Linux, Android)
-Workflow [.github/workflows/build.yml](.github/workflows/build.yml) chạy trên các action Node.js 24 và giữ nguyên toàn bộ chốt bảo mật (`permissions: contents: read` ở cấp workflow, `contents: write` chỉ ở job `release`, ghim toàn bộ 8 bước action / 6 action khác nhau bằng commit SHA 40 ký tự, `persist-credentials: false`, `umask 077`, kiểm tra SHA512 Godot `4.8-stable` + templates, từ chối secret thiếu 1–2/3 hoặc release debug trên tag `v*`, `apksigner verify --print-certs`, dọn keystore & Wine tạm với `if: always()`):
+Workflow [.github/workflows/build.yml](.github/workflows/build.yml) chạy trên các action Node.js 24 và giữ nguyên toàn bộ chốt bảo mật (`permissions: contents: read` ở cấp workflow, `contents: write` chỉ ở job `release`, ghim toàn bộ 10 bước action / 6 action khác nhau bằng commit SHA 40 ký tự, `persist-credentials: false`, `umask 077`, kiểm tra SHA512 Godot `4.8-stable` + templates, SHA256 `rcedit` & `appimagetool` `1.9.1`, từ chối secret thiếu 1–2/3 hoặc release debug trên tag `v*`, `apksigner verify --print-certs`, dọn keystore, `appimagetool` & Wine tạm với `if: always()`):
 1. Chạy `--import` và `--check-only` cho **cả 10 script GDScript** (`os_profile.gd`, `theme_tokens.gd`, `sfx_bank.gd`, `minimap_widget.gd`, `touch_joystick.gd`, `touch_slider.gd`, `hud_windows.gd`, `hud_linux.gd`, `hud_android.gd`, `main.gd`).
-2. **Windows:** cài Wine (`WINEDLLOVERRIDES=mscoree,mshtml=`), tải `rcedit-x64.exe` `v2.0.0` và **xác thực SHA256** (`3e7801db1a5edbec91b49a24a094aad776cb4515488ea5a4ca2289c400eade2a`) trước mỗi lần chạy để nhúng `app_windows.ico` + metadata phiên bản `4.1.0.0` vào `CoTranHuyChau.exe` (yêu cầu `binary_format/embed_pck=false` trong `export_presets.cfg`; CI từ chối chạy `rcedit` nếu phát hiện PCK nhúng đuôi `GDPC`), sau đó chạy bản vá & tự kiểm chứng PE `RT_GROUP_ICON` (trỏ `GODOT_ICON` về id `0` 7 khung đúng `dwBytesInRes`/`wPlanes=1`/`wBitCount=32`), kiểm tra header `MZ`/`GDPC`, kèm `CoTranHuyChau.pck`, `icon.png`, `README.md`.
-3. **Linux:** đóng gói `CoTranHuyChau.x86_64` (đã loại `assets/icons/app_windows.ico` qua `exclude_filter`), `hicolor/` (5 cỡ `48–512`), `run.sh`, `install.sh`, `uninstall.sh`, `CoTranHuyChau.desktop`, `icon.png`, `README.md`.
+2. **Windows:** cài Wine (`WINEDLLOVERRIDES=mscoree,mshtml=`), tải `rcedit-x64.exe` `v2.0.0` và **xác thực SHA256** (`3e7801db1a5edbec91b49a24a094aad776cb4515488ea5a4ca2289c400eade2a`) trước mỗi lần chạy để nhúng `app_windows.ico` + metadata phiên bản `4.1.0.0` vào `CoTranHuyChau.exe` (yêu cầu `binary_format/embed_pck=false` trong `export_presets.cfg`; CI từ chối chạy `rcedit` nếu phát hiện PCK nhúng đuôi `GDPC`), sau đó chạy bản vá & tự kiểm chứng PE `RT_GROUP_ICON` (trỏ `GODOT_ICON` về id `0` 7 khung đúng `dwBytesInRes`/`wPlanes=1`/`wBitCount=32`), kiểm tra header `MZ`/`GDPC`, xuất trực tiếp `CoTranHuyChau.exe` và `CoTranHuyChau.pck` (không nén `.zip`).
+3. **Linux:** đóng gói `CoTranHuyChau.x86_64` (đã loại `assets/icons/app_windows.ico` qua `exclude_filter`, `embed_pck=true`), dựng bản độc lập **`CoTranHuyChau-x86_64.AppImage`** bằng `appimagetool` `1.9.1` xác thực SHA256 (`ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0`), kiểm tra `desktop-file-validate`, magic `ELF` + `AI\x02`, và đối chiếu SHA256/`GDPC` sau `--appimage-extract`; đồng thời xuất `CoTranHuyChau-linux-x86_64.tar.gz` (`hicolor/` 5 cỡ `48–512`, `run.sh`, `install.sh`, `uninstall.sh`, `CoTranHuyChau.desktop`, `icon.png`, `README.md`).
 4. **Android:** xuất `CoTranHuyChau-android.apk` (`arm64-v8a` + `armeabi-v7a`, `versionCode=410`, `versionName="4.1.0"`, đã loại `assets/icons/app_windows.ico` qua `exclude_filter`), xác minh chữ ký bằng `apksigner verify --print-certs`, và **kiểm tra `aapt2 dump badging` + `aapt2 dump xmltree AndroidManifest.xml`** bắt buộc `versionCode='410'`, `versionName='4.1.0'` và `screenOrientation` thuộc `{6, 11}` (`sensorLandscape` / `userLandscape` — Godot 4.8 xuất `userLandscape=11`, từ chối `fullUser`/`13`, `portrait`/`1`, `sensor`/`4`, `user`/`3` hoặc thiếu).
-5. Upload Artifacts (30 ngày) và tự tạo **GitHub Release** khi push tag `v*` (ví dụ `git tag v4.1.0 && git push origin v4.1.0`) kèm đủ 3 secret `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_USER`, `ANDROID_KEYSTORE_PASSWORD`.
+5. Upload trực tiếp từng file (`archive: false`, `if-no-files-found: error`, 30 ngày, **không bọc `.zip`**) gồm `CoTranHuyChau.exe`, `CoTranHuyChau.pck`, `CoTranHuyChau-x86_64.AppImage`, `CoTranHuyChau-linux-x86_64.tar.gz`, `CoTranHuyChau-android.apk`, và tự tạo **GitHub Release** khi push tag `v*` (tải với `skip-decompress: true`).
 
 ## Chạy & thử nghiệm giao diện từng OS từ mã nguồn
 ```bash

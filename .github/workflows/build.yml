@@ -21,6 +21,9 @@ env:
   RCEDIT_VERSION: "v2.0.0"
   RCEDIT_URL: "https://github.com/electron/rcedit/releases/download/v2.0.0/rcedit-x64.exe"
   RCEDIT_SHA256: "3e7801db1a5edbec91b49a24a094aad776cb4515488ea5a4ca2289c400eade2a"
+  APPIMAGETOOL_VERSION: "1.9.1"
+  APPIMAGETOOL_URL: "https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage"
+  APPIMAGETOOL_SHA256: "ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0"
   APP_VERSION_WIN: "4.1.0.0"
   PROJECT_DIR: "godot_project"
 
@@ -472,9 +475,8 @@ jobs:
             exit 1
           fi
 
-          cp "${PROJECT_DIR}/assets/icons/icon.png" builds/windows/icon.png
-          cp README.md builds/windows/README.md
-          (cd builds/windows && zip -q -r ../../dist/CoTranHuyChau-windows-x86_64.zip .)
+          cp -f "${EXE_PATH}" dist/CoTranHuyChau.exe
+          cp -f "${PCK_PATH}" dist/CoTranHuyChau.pck
 
       - name: Export Linux (.x86_64 + hicolor icons + installer scripts)
         run: |
@@ -510,6 +512,120 @@ jobs:
           chmod 644 builds/linux/CoTranHuyChau.desktop
           cp README.md builds/linux/README.md
           tar -czf dist/CoTranHuyChau-linux-x86_64.tar.gz -C builds/linux .
+
+      - name: Build & verify Linux AppImage (x86_64)
+        run: |
+          set -euo pipefail
+          export DEBIAN_FRONTEND=noninteractive
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends desktop-file-utils >/dev/null
+
+          # Verify embedded PCK trailer ("GDPC") in exported Linux binary (embed_pck=true in export_presets.cfg)
+          BIN_SRC="builds/linux/CoTranHuyChau.x86_64"
+          BIN_TAIL="$(tail -c 4 "${BIN_SRC}" | od -An -tx1 | tr -d ' \n')"
+          if [ "${BIN_TAIL}" != "47445043" ]; then
+            echo "ERROR: Expected embedded PCK tail ('GDPC') in ${BIN_SRC}, got ${BIN_TAIL}" >&2
+            exit 1
+          fi
+
+          # Download & SHA256-verify pinned appimagetool 1.9.1
+          TOOL_DIR="${RUNNER_TEMP}/appimagetool"
+          APPIMAGETOOL="${TOOL_DIR}/appimagetool-x86_64.AppImage"
+          mkdir -p "${TOOL_DIR}"
+          echo "Downloading appimagetool ${APPIMAGETOOL_VERSION}..."
+          curl -fsSL -o "${APPIMAGETOOL}" "${APPIMAGETOOL_URL}"
+          echo "${APPIMAGETOOL_SHA256}  ${APPIMAGETOOL}" | sha256sum -c -
+          chmod 755 "${APPIMAGETOOL}"
+
+          # Assemble AppDir
+          APPDIR="builds/AppDir"
+          rm -rf "${APPDIR}"
+          mkdir -p "${APPDIR}/usr/bin" "${APPDIR}/usr/share/icons/hicolor"
+          install -m 755 "${BIN_SRC}" "${APPDIR}/usr/bin/CoTranHuyChau.x86_64"
+          cp -a assets_src/icons/linux/hicolor/. "${APPDIR}/usr/share/icons/hicolor/"
+          install -m 644 assets_src/icons/linux/hicolor/256x256/apps/cotranhuychau.png "${APPDIR}/cotranhuychau.png"
+          install -m 644 assets_src/icons/linux/hicolor/256x256/apps/cotranhuychau.png "${APPDIR}/.DirIcon"
+
+          cat > "${APPDIR}/cotranhuychau.desktop" <<'EOF'
+          [Desktop Entry]
+          Type=Application
+          Version=1.0
+          Name=Co Tran Huy Chau
+          GenericName=3D Ancient Water Town Map
+          Comment=Huizhou Ancient Water Town 3D Interactive Map
+          Exec=CoTranHuyChau.x86_64
+          Icon=cotranhuychau
+          Terminal=false
+          Categories=Game;Simulation;
+          StartupNotify=true
+          StartupWMClass=Co Tran Huy Chau
+          X-AppImage-Version=4.1.0
+          EOF
+          chmod 644 "${APPDIR}/cotranhuychau.desktop"
+          desktop-file-validate "${APPDIR}/cotranhuychau.desktop"
+
+          cat > "${APPDIR}/AppRun" <<'EOF'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          HERE="$(dirname -- "$(readlink -f -- "$0")")"
+          exec "${HERE}/usr/bin/CoTranHuyChau.x86_64" "$@"
+          EOF
+          chmod 755 "${APPDIR}/AppRun"
+
+          # Pack AppImage without requiring FUSE on CI runners
+          OUT_APPIMAGE="${PWD}/dist/CoTranHuyChau-x86_64.AppImage"
+          rm -f "${OUT_APPIMAGE}"
+          ARCH=x86_64 "${APPIMAGETOOL}" --appimage-extract-and-run "${APPDIR}" "${OUT_APPIMAGE}"
+          chmod 755 "${OUT_APPIMAGE}"
+
+          # Verify ELF + Type-2 AppImage magic (offset 8: "AI\x02") and extracted payload integrity
+          python3 - "${OUT_APPIMAGE}" "${BIN_SRC}" <<'PY'
+          import hashlib
+          import os
+          import subprocess
+          import sys
+          import tempfile
+
+          appimage, bin_src = sys.argv[1], sys.argv[2]
+          with open(appimage, "rb") as f:
+              hdr = f.read(16)
+          assert hdr[:4] == b"\x7fELF", f"Missing ELF magic: {hdr[:4]!r}"
+          assert hdr[8:11] == b"AI\x02", f"Missing AppImage type-2 magic at offset 8: {hdr[8:11]!r}"
+          size = os.path.getsize(appimage)
+          assert size > 10 * 1024 * 1024, f"AppImage unexpectedly small: {size} bytes"
+
+          def sha256_file(path):
+              h = hashlib.sha256()
+              with open(path, "rb") as f:
+                  for chunk in iter(lambda: f.read(1024 * 1024), b""):
+                      h.update(chunk)
+              return h.hexdigest()
+
+          expected_hash = sha256_file(bin_src)
+          with tempfile.TemporaryDirectory(prefix="pctg_appimg_") as td:
+              res = subprocess.run([appimage, "--appimage-extract"], cwd=td, capture_output=True, text=True)
+              if res.returncode != 0:
+                  raise RuntimeError(f"--appimage-extract failed ({res.returncode}): {res.stderr.strip()}")
+              root = os.path.join(td, "squashfs-root")
+              for rel in (
+                  "AppRun",
+                  "cotranhuychau.desktop",
+                  "cotranhuychau.png",
+                  ".DirIcon",
+                  "usr/bin/CoTranHuyChau.x86_64",
+              ):
+                  p = os.path.join(root, rel)
+                  assert os.path.exists(p), f"Missing {rel} inside AppImage"
+              assert os.access(os.path.join(root, "AppRun"), os.X_OK), "AppRun is not executable"
+              extracted_bin = os.path.join(root, "usr/bin/CoTranHuyChau.x86_64")
+              assert os.access(extracted_bin, os.X_OK), "CoTranHuyChau.x86_64 is not executable"
+              actual_hash = sha256_file(extracted_bin)
+              assert actual_hash == expected_hash, f"Embedded binary SHA256 mismatch: {actual_hash} != {expected_hash}"
+              with open(extracted_bin, "rb") as f:
+                  f.seek(-4, os.SEEK_END)
+                  assert f.read(4) == b"GDPC", "Extracted binary missing trailing GDPC embedded PCK"
+          print(f"Verified AppImage: {os.path.basename(appimage)} ({size / (1024 * 1024):.2f} MiB, ELF+AI\\x02, payload SHA256 OK)")
+          PY
 
       - name: Export Android (.apk arm64-v8a + armeabi-v7a)
         env:
@@ -731,32 +847,51 @@ jobs:
           )
           PY
 
-      - name: Cleanup ephemeral keystores, editor settings & Wine temp
+      - name: Cleanup ephemeral keystores, editor settings, appimagetool & Wine temp
         if: always()
-        run: rm -rf ~/.local/share/godot/keystores ~/.config/godot/editor_settings-4.8.tres "${RUNNER_TEMP}/.wine" "${RUNNER_TEMP}/rcedit"
+        run: rm -rf ~/.local/share/godot/keystores ~/.config/godot/editor_settings-4.8.tres "${RUNNER_TEMP}/.wine" "${RUNNER_TEMP}/rcedit" "${RUNNER_TEMP}/appimagetool"
 
       - name: List built packages
         run: ls -lh dist/
 
-      - name: Upload Windows artifact
+      - name: Upload Windows executable (unwrapped)
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: CoTranHuyChau-windows-x86_64
-          path: dist/CoTranHuyChau-windows-x86_64.zip
+          path: dist/CoTranHuyChau.exe
+          archive: false
+          if-no-files-found: error
           retention-days: 30
 
-      - name: Upload Linux artifact
+      - name: Upload Windows data pack (unwrapped)
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: CoTranHuyChau-linux-x86_64
+          path: dist/CoTranHuyChau.pck
+          archive: false
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload Linux AppImage (unwrapped)
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: dist/CoTranHuyChau-x86_64.AppImage
+          archive: false
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload Linux tarball (unwrapped)
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
           path: dist/CoTranHuyChau-linux-x86_64.tar.gz
+          archive: false
+          if-no-files-found: error
           retention-days: 30
 
-      - name: Upload Android artifact
+      - name: Upload Android APK (unwrapped)
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: CoTranHuyChau-android-apk
           path: dist/CoTranHuyChau-android.apk
+          archive: false
+          if-no-files-found: error
           retention-days: 30
 
   release:
@@ -772,12 +907,15 @@ jobs:
         with:
           path: dist
           merge-multiple: true
+          skip-decompress: true
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@4b16ca36ffa01f3b44351ceb81325d21f48602d5 # v3.1.1
         with:
           files: |
-            dist/CoTranHuyChau-windows-x86_64.zip
+            dist/CoTranHuyChau.exe
+            dist/CoTranHuyChau.pck
+            dist/CoTranHuyChau-x86_64.AppImage
             dist/CoTranHuyChau-linux-x86_64.tar.gz
             dist/CoTranHuyChau-android.apk
           generate_release_notes: true

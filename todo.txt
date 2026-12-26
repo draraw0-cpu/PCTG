@@ -130,4 +130,8 @@
 - [x] Nâng cấp `tests/test_challenge_regressions.py` cho v4.1 (giữ nguyên toàn bộ 15 kiểm tra v2.2/v3.0/v3.1/v4.0 + thêm Check 16 walk-loop liên tục 6 tuyến gồm sprint lên `court_stairs_ramp` tới lầu 2F & đi liền `Door_Teahouse → pond_boardwalk → boat_pier` kiểm chứng 0 nhảy/kẹt/xuyên/teleport + Check 17 kéo cảm ứng thô `TouchSlider` trên cả `android`/`windows`/`linux` với `emulate_mouse_from_touch=false`)
 - [x] Cập nhật `README.md` & `todo.txt` cho v4.1.0
 - [x] Kiểm thử QA v4.1.0 (`v41-qa`: `--import` RC=0, `10/10` `--check-only` RC=0, `verify_pctg.py --run-probe` 5/5 RC=0, `--export-pack "Linux"` 18M RC=0, `build.yml` `YAML_OK`/`8/8` SHA/`4.1.0`/`410`, 16 PNG đã kiểm tra; `VERIFY_COMPLETE` `Mesa Intel(R) HD Graphics 5500`: `draw_calls=146`, `triangles=103,493`, `vram_mb=40.1`, `fps=48.0`, `refl_vp_size=[401,448]` so với v4.0.0 `llvmpipe`: `264 / 281,179 / 41.81 MB`)
-- [ ] Chạy lại `tests/test_challenge_regressions.py` bản chưa vá (17/17 checks) & chạy GitHub Actions v4.1.0
+- [x] Chạy lại `tests/test_challenge_regressions.py` bản chưa vá (17/17 checks) & chạy GitHub Actions v4.1.0 (run `51900672285` xanh trong 1m56s)
+
+## Đóng gói không nén `.zip` & bổ sung Linux AppImage
+- [ ] `.github/workflows/build.yml`: bỏ nén `.zip` cho toàn bộ artifact (`archive: false`, `if-no-files-found: error`, bỏ `CoTranHuyChau-windows-x86_64.zip` → tải trực tiếp `CoTranHuyChau.exe` + `CoTranHuyChau.pck`), thêm bước build & verify `CoTranHuyChau-x86_64.AppImage` bằng `appimagetool` `1.9.1` xác thực SHA256 (`desktop-file-validate`, `ELF` + `AI\x02`, `--appimage-extract` SHA256/`GDPC`), giữ `skip-decompress: true` ở job `release`, cập nhật `README.md`
+- [ ] Push lên `origin/main`, chạy GitHub Actions và kiểm chứng danh sách artifact thô & log verify AppImage
