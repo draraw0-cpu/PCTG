@@ -176,7 +176,7 @@ func build(p_host: Node, p_root: Control, p_profile: OsProfile, presets: Array) 
 	title_row.add_child(badge_pc)
 
 	brand_sub = Label.new()
-	brand_sub.text = "v3.0 · Fluent Desktop"
+	brand_sub.text = "v4.0 · Fluent Desktop"
 	brand_sub.add_theme_font_size_override("font_size", 10)
 	bv.add_child(brand_sub)
 
@@ -1219,7 +1219,7 @@ func sync_state(st: Dictionary) -> void:
 	caption_pill.visible = (not collapsed) and (not str(st.get("caption", "")).is_empty())
 	caption_lbl.text = str(st.get("caption", ""))
 	var pname := str(st.get("preset_name", ""))
-	brand_sub.text = pname if not pname.is_empty() else "v3.0 · Fluent Desktop"
+	brand_sub.text = pname if not pname.is_empty() else "v4.0 · Fluent Desktop"
 
 	var touch_vis := show_touch and (vm != 2) and not collapsed and (not world_map_open) and (not reader_open)
 	_last_touch_vis = touch_vis

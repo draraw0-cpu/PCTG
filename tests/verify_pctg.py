@@ -980,7 +980,7 @@ def check_glb_plaster_normals(res: CheckResult) -> None:
                         if -20.0 <= pz <= 20.0 and 0.2 <= py <= 6.0:
                             if -4.6 <= px <= -3.7 and nx > 0.5:
                                 west_canal_facing_pos_x += 1
-                            elif 3.7 <= px <= 8.5 and nx < -0.5:
+                            elif 3.7 <= px <= 10.2 and nx < -0.5:
                                 east_canal_facing_neg_x += 1
 
         for target, c_map in counts.items():

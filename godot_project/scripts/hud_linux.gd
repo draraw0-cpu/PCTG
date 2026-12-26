@@ -158,7 +158,7 @@ func build(p_host: Node, p_root: Control, p_profile: OsProfile, presets: Array) 
 	hh.add_child(header_title)
 
 	header_ver_lbl = Label.new()
-	header_ver_lbl.text = "v3.0"
+	header_ver_lbl.text = "v4.0"
 	header_ver_lbl.add_theme_font_size_override("font_size", 9)
 	header_ver_lbl.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	hh.add_child(header_ver_lbl)
@@ -263,7 +263,7 @@ func build(p_host: Node, p_root: Control, p_profile: OsProfile, presets: Array) 
 	phdr.add_child(pop_hw_lbl)
 
 	pop_ver_lbl = Label.new()
-	pop_ver_lbl.text = "v3.0 · Libadwaita Desktop"
+	pop_ver_lbl.text = "v4.0 · Libadwaita Desktop"
 	pop_ver_lbl.add_theme_font_size_override("font_size", 9)
 	phdr.add_child(pop_ver_lbl)
 

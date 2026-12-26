@@ -1,12 +1,13 @@
 extends Node3D
 
-## Huizhou Ancient Water Town (Wunvzhou-inspired) Multi-Platform 3D Map — v3.1
+## Huizhou Ancient Water Town (Wunvzhou-inspired) Multi-Platform 3D Map — v4.0
 ## Godot 4.8 GL Compatibility (GLES3)
 ## Features: Baked Vertex AO + Eave Glow Wall-Wash, Layer-Culled Planar Water Reflection
-##           (water tiers 0/1/2 + live boat wake), True Sloped Walk Decks & Bridges,
-##           6 Hinged Doors, Hollow Teahouse/Courtyard Interiors, Interactables (Seat/Lantern/
-##           Board/Wind Chime/Rideable Boat), Crouch & Dynamic FOV, Procedural Surface SFX,
-##           Vector Minimap & Fast Travel, 1P + 3P (SpringArm Raycast) + Tour/Orbit.
+##           (water tiers 0/1/2 + live boat wake), True Sloped Walk Decks, Bridges & 2F Balcony,
+##           6 AnimatableBody3D Hinged Doors, Hollow Teahouse/Courtyard/SweetShop Interiors,
+##           Interactables (Seat/Lantern/Board/Wind Chime/Rideable Boat), Crouch & Dynamic FOV,
+##           Anti-Tunneling Sub-Stepped Movement, Procedural Surface SFX, Vector Minimap &
+##           Fast Travel, 1P + 3P (Swept Sphere SpringArm3D) + Tour/Orbit.
 
 enum ViewMode { FIRST_PERSON, THIRD_PERSON, TOUR }
 
@@ -14,15 +15,20 @@ const META_PATH := "res://assets/models/town_meta.json"
 const GLB_PATH := "res://assets/models/huizhou_town.glb"
 const AUDIO_PATH := "res://assets/audio/ambient_huizhou.ogg"
 
-const STAND_HEIGHT := 1.65
-const CROUCH_HEIGHT := 1.05
-const STAND_COL_Y := 0.85
+const STAND_HEIGHT := 1.68
+const CROUCH_HEIGHT := 1.06
+const PLAYER_RADIUS := 0.42
+const STAND_COL_Y := 0.86
 const CROUCH_COL_Y := 0.55
 const STAND_EYE_Y := 1.62
 const CROUCH_EYE_Y := 1.02
 const WALK_SPEED := 4.2
 const SPRINT_SPEED := 6.8
 const CROUCH_SPEED := 2.4
+const MAX_STEP_DISP := 0.14
+const DOOR_COL_MIN_THICK := 0.22
+const CAM_SPHERE_RADIUS := 0.24
+const CAM_SPHERE_MARGIN := 0.06
 const BOAT_MIN_X := -22.0
 const BOAT_MAX_X := 9.0
 const BOAT_MIN_Z := -39.8
@@ -80,6 +86,8 @@ var avatar_leg_r: Node3D
 var avatar_lantern_pivot: Node3D
 var avatar_tassel: Node3D
 var camera: Camera3D
+var spring_arm: SpringArm3D
+var cam_sweep_sphere: SphereShape3D
 var cam_yaw: float = 0.0
 var cam_pitch: float = -0.08
 var eye_y_cur: float = STAND_EYE_Y
@@ -107,6 +115,7 @@ var seat_pos_pre: Vector3 = Vector3.ZERO
 var in_boat: bool = false
 var boat_yaw: float = 0.0
 var boat_speed: float = 0.0
+var boat_vel: Vector3 = Vector3.ZERO
 var boat_oar_timer: float = 0.0
 var boat_interact_body: StaticBody3D
 var boat_interact_idx: int = -1
@@ -263,7 +272,7 @@ func _detect_platform() -> void:
 	if OS.has_feature("android"):
 		DisplayServer.screen_set_orientation(DisplayServer.SCREEN_SENSOR_LANDSCAPE)
 	if not is_mobile_os:
-		DisplayServer.window_set_title("Cổ trấn Huy Châu v3.1 — %s" % platform_label)
+		DisplayServer.window_set_title("Cổ trấn Huy Châu v4.0 — %s" % platform_label)
 		DisplayServer.window_set_min_size(Vector2i(640, 360))
 
 
@@ -742,7 +751,8 @@ func _build_colliders() -> void:
 		var cv: Array = d.get("c", [0, 0, 0])
 		var sv: Array = d.get("s", [1, 0.3, 1])
 		var rz := float(d.get("rz", 0.0))
-		_add_box_col(db, Vector3(float(cv[0]), float(cv[1]), float(cv[2])), Vector3(float(sv[0]), float(sv[1]), float(sv[2])), rz)
+		var rx := float(d.get("rx", 0.0))
+		_add_box_col(db, Vector3(float(cv[0]), float(cv[1]), float(cv[2])), Vector3(float(sv[0]), float(sv[1]), float(sv[2])), rz, rx)
 
 	# Safety fallback if an old town_meta.json without walk_decks is ever encountered
 	if decks.is_empty():
@@ -764,7 +774,8 @@ func _build_colliders() -> void:
 		var cv: Array = c.get("c", [0, 0, 0])
 		var sv: Array = c.get("s", [1, 1, 1])
 		var rz := float(c.get("rz", 0.0))
-		_add_box_col(body, Vector3(float(cv[0]), float(cv[1]), float(cv[2])), Vector3(float(sv[0]), float(sv[1]), float(sv[2])), rz)
+		var rx := float(c.get("rx", 0.0))
+		_add_box_col(body, Vector3(float(cv[0]), float(cv[1]), float(cv[2])), Vector3(float(sv[0]), float(sv[1]), float(sv[2])), rz, rx)
 	# Safety perimeter walls
 	_add_box_col(body, Vector3(0.0, 3.0, 26.0), Vector3(52.0, 6.0, 1.0))
 	_add_box_col(body, Vector3(0.0, 3.0, -45.5), Vector3(52.0, 6.0, 1.0))
@@ -772,7 +783,7 @@ func _build_colliders() -> void:
 	_add_box_col(body, Vector3(18.0, 3.0, -10.0), Vector3(1.0, 6.0, 74.0))
 
 
-func _add_box_col(parent: Node3D, pos: Vector3, sz: Vector3, rot_z: float = 0.0) -> CollisionShape3D:
+func _add_box_col(parent: Node3D, pos: Vector3, sz: Vector3, rot_z: float = 0.0, rot_x: float = 0.0) -> CollisionShape3D:
 	var cs := CollisionShape3D.new()
 	var sh := BoxShape3D.new()
 	sh.size = sz
@@ -780,6 +791,8 @@ func _add_box_col(parent: Node3D, pos: Vector3, sz: Vector3, rot_z: float = 0.0)
 	cs.position = pos
 	if absf(rot_z) > 1e-4:
 		cs.rotation.z = rot_z
+	if absf(rot_x) > 1e-4:
+		cs.rotation.x = rot_x
 	parent.add_child(cs)
 	return cs
 
@@ -802,12 +815,20 @@ func _setup_doors_and_interactables() -> void:
 				continue
 			var lo: Array = d.get("leaf_offset", [0.0, 1.2, 0.0])
 			var ls: Array = d.get("leaf_size", [0.08, 2.4, 1.0])
-			var dbody := StaticBody3D.new()
+			var col_sz := Vector3(float(ls[0]), float(ls[1]), float(ls[2]))
+			var min_thick := maxf(float(d.get("col_thick", DOOR_COL_MIN_THICK)), DOOR_COL_MIN_THICK)
+			if col_sz.x <= col_sz.z:
+				col_sz.x = maxf(col_sz.x, min_thick)
+			else:
+				col_sz.z = maxf(col_sz.z, min_thick)
+			var leaf_off := Vector3(float(lo[0]), float(lo[1]), float(lo[2]))
+			var dbody := AnimatableBody3D.new()
 			dbody.name = dname + "_Col"
+			dbody.sync_to_physics = false
 			dbody.collision_layer = 1 | 8
 			dbody.collision_mask = 0
 			dbody.set_meta("surface", "wood")
-			_add_box_col(dbody, Vector3(float(lo[0]), float(lo[1]), float(lo[2])), Vector3(float(ls[0]), float(ls[1]), float(ls[2])))
+			var dcs := _add_box_col(dbody, leaf_off, col_sz)
 			dnode.add_child(dbody)
 
 			var closed := bool(d.get("closed_by_default", true))
@@ -816,6 +837,14 @@ func _setup_doors_and_interactables() -> void:
 			var is_open := not closed
 			if is_open:
 				dnode.rotation.y = base_yaw + open_rad
+
+			var allow_smart := true
+			if d.has("smart_swing"):
+				allow_smart = bool(d["smart_swing"])
+			elif d.has("fixed_swing"):
+				allow_smart = not bool(d["fixed_swing"])
+			elif dname.contains("SweetShop") or dname.contains("PondGate"):
+				allow_smart = false
 
 			var door_idx := doors.size()
 			var label := str(d.get("label", dname))
@@ -836,11 +865,18 @@ func _setup_doors_and_interactables() -> void:
 				"label": label,
 				"node": dnode,
 				"body": dbody,
+				"col_shape": dcs,
+				"leaf_offset": leaf_off,
+				"leaf_size": col_sz,
 				"pivot": Vector3(float(piv_arr[0]), float(piv_arr[1]), float(piv_arr[2])),
 				"pos_xz": [leaf_world.x, leaf_world.z],
 				"base_yaw": base_yaw,
 				"open_rad": open_rad,
+				"active_open_rad": open_rad,
+				"allow_smart_swing": allow_smart,
 				"is_open": is_open,
+				"swinging": false,
+				"pending_solid": false,
 				"tween": null,
 				"interact_idx": iidx,
 			})
@@ -1060,9 +1096,13 @@ func _build_player_and_camera() -> void:
 	player.name = "Player"
 	player.collision_layer = 2
 	player.collision_mask = 1
-	player.floor_snap_length = 0.38
+	player.motion_mode = CharacterBody3D.MOTION_MODE_GROUNDED
+	player.floor_snap_length = 0.40
 	player.floor_max_angle = deg_to_rad(46.0)
-	player.safe_margin = 0.015
+	player.floor_stop_on_slope = true
+	player.wall_min_slide_angle = deg_to_rad(8.0)
+	player.max_slides = 6
+	player.safe_margin = 0.008
 
 	var sp: Array = meta.get("spawn_1p", [4.4, 0.05, 18.0])
 	player.position = Vector3(float(sp[0]), maxf(float(sp[1]), 0.05), float(sp[2]))
@@ -1070,7 +1110,7 @@ func _build_player_and_camera() -> void:
 
 	player_col = CollisionShape3D.new()
 	player_cap = CapsuleShape3D.new()
-	player_cap.radius = 0.35
+	player_cap.radius = PLAYER_RADIUS
 	player_cap.height = STAND_HEIGHT
 	player_col.shape = player_cap
 	player_col.position = Vector3(0.0, STAND_COL_Y, 0.0)
@@ -1080,9 +1120,20 @@ func _build_player_and_camera() -> void:
 	player.add_child(player_visual)
 	add_child(player)
 
+	cam_sweep_sphere = SphereShape3D.new()
+	cam_sweep_sphere.radius = CAM_SPHERE_RADIUS
+	spring_arm = SpringArm3D.new()
+	spring_arm.name = "CameraSpringArm"
+	spring_arm.shape = cam_sweep_sphere
+	spring_arm.collision_mask = 1
+	spring_arm.margin = CAM_SPHERE_MARGIN
+	spring_arm.spring_length = third_person_dist
+	spring_arm.add_excluded_object(player.get_rid())
+	player.add_child(spring_arm)
+
 	camera = Camera3D.new()
 	camera.fov = 56.0
-	camera.near = 0.12
+	camera.near = 0.05
 	camera.far = 180.0
 	camera.cull_mask = 1 | 2 | 4
 	add_child(camera)
@@ -1212,29 +1263,29 @@ func _build_stylized_traveler() -> Node3D:
 	cuff_r.position = Vector3(0.03, -0.33, -0.19)
 	cuff_r.rotation = Vector3(-0.52, 0.0, 0.0)
 	avatar_arm_r.add_child(cuff_r)
-	var rod := _mk_cyl(0.012, 0.010, 0.36, 6, hat_band_mat)
-	rod.position = Vector3(0.09, -0.32, -0.31)
+	var rod := _mk_cyl(0.011, 0.009, 0.24, 6, hat_band_mat)
+	rod.position = Vector3(0.06, -0.32, -0.25)
 	rod.rotation = Vector3(1.15, 0.0, -0.22)
 	avatar_arm_r.add_child(rod)
 
-	# Swinging glowing paper lantern hung from right-hand rod tip
+	# Swinging glowing paper lantern hung from right-hand rod tip (kept compact inside 3P capsule)
 	avatar_lantern_pivot = Node3D.new()
-	avatar_lantern_pivot.position = Vector3(0.14, -0.26, -0.46)
+	avatar_lantern_pivot.position = Vector3(0.08, -0.27, -0.32)
 	avatar_arm_r.add_child(avatar_lantern_pivot)
-	var l_cord := _mk_cyl(0.008, 0.008, 0.14, 6, hat_band_mat)
-	l_cord.position = Vector3(0.0, -0.07, 0.0)
+	var l_cord := _mk_cyl(0.008, 0.008, 0.12, 6, hat_band_mat)
+	l_cord.position = Vector3(0.0, -0.06, 0.0)
 	avatar_lantern_pivot.add_child(l_cord)
-	var lamp_body := _mk_cyl(0.088, 0.088, 0.18, 12, lantern_mat)
-	lamp_body.position = Vector3(0.0, -0.20, 0.0)
+	var lamp_body := _mk_cyl(0.075, 0.075, 0.16, 12, lantern_mat)
+	lamp_body.position = Vector3(0.0, -0.18, 0.0)
 	avatar_lantern_pivot.add_child(lamp_body)
-	var l_cap_t := _mk_cyl(0.058, 0.068, 0.035, 10, hat_band_mat)
-	l_cap_t.position = Vector3(0.0, -0.10, 0.0)
+	var l_cap_t := _mk_cyl(0.052, 0.062, 0.032, 10, hat_band_mat)
+	l_cap_t.position = Vector3(0.0, -0.09, 0.0)
 	avatar_lantern_pivot.add_child(l_cap_t)
-	var l_cap_b := _mk_cyl(0.064, 0.054, 0.030, 10, hat_band_mat)
-	l_cap_b.position = Vector3(0.0, -0.295, 0.0)
+	var l_cap_b := _mk_cyl(0.058, 0.048, 0.028, 10, hat_band_mat)
+	l_cap_b.position = Vector3(0.0, -0.268, 0.0)
 	avatar_lantern_pivot.add_child(l_cap_b)
-	var l_tas := _mk_cyl(0.014, 0.022, 0.09, 6, crimson_mat)
-	l_tas.position = Vector3(0.0, -0.35, 0.0)
+	var l_tas := _mk_cyl(0.013, 0.020, 0.08, 6, crimson_mat)
+	l_tas.position = Vector3(0.0, -0.32, 0.0)
 	avatar_lantern_pivot.add_child(l_tas)
 
 	player_lantern_light = OmniLight3D.new()
@@ -1266,11 +1317,11 @@ func _build_stylized_traveler() -> Node3D:
 	bun.position = Vector3(0.0, 1.46, 0.09)
 	root_n.add_child(bun)
 
-	var hat_cone := _mk_cyl(0.04, 0.46, 0.20, 22, hat_mat)
+	var hat_cone := _mk_cyl(0.036, 0.39, 0.19, 22, hat_mat)
 	hat_cone.position = Vector3(0.0, 1.56, 0.0)
 	root_n.add_child(hat_cone)
-	var hat_band := _mk_cyl(0.452, 0.472, 0.032, 22, hat_band_mat)
-	hat_band.position = Vector3(0.0, 1.465, 0.0)
+	var hat_band := _mk_cyl(0.384, 0.40, 0.030, 22, hat_band_mat)
+	hat_band.position = Vector3(0.0, 1.468, 0.0)
 	root_n.add_child(hat_band)
 	var hat_finial := _mk_cyl(0.025, 0.05, 0.045, 10, crimson_mat)
 	hat_finial.position = Vector3(0.0, 1.67, 0.0)
@@ -1644,6 +1695,7 @@ func hud_fast_travel(zone_idx: int) -> void:
 	if in_boat:
 		in_boat = false
 		boat_speed = 0.0
+		boat_vel = Vector3.ZERO
 	if is_seated:
 		is_seated = false
 	if player_col:
@@ -1695,10 +1747,34 @@ func _toggle_door(door_idx: int) -> void:
 	if prev_tw and prev_tw.is_valid():
 		prev_tw.kill()
 	var dnode: Node3D = d["node"] as Node3D
-	var target_yaw := float(d["base_yaw"]) + (float(d["open_rad"]) if opening else 0.0)
+	var dbody: AnimatableBody3D = d["body"] as AnimatableBody3D
+	var base_yaw := float(d["base_yaw"])
+	var swing_rad := float(d["open_rad"])
+	if opening and bool(d.get("allow_smart_swing", false)) and player != null and dnode != null:
+		var lo: Vector3 = d.get("leaf_offset", Vector3(0.5, 1.2, 0.0)) as Vector3
+		var leaf_xz := Vector3(lo.x, 0.0, lo.z)
+		if leaf_xz.length_squared() > 1e-4:
+			var leaf_dir := (Basis(Vector3.UP, base_yaw) * leaf_xz.normalized())
+			var normal := Vector3(-leaf_dir.z, 0.0, leaf_dir.x).normalized()
+			var p_rel := player.global_position - dnode.global_position
+			p_rel.y = 0.0
+			var side := p_rel.dot(normal)
+			if side > 0.05:
+				swing_rad = absf(swing_rad)
+			elif side < -0.05:
+				swing_rad = -absf(swing_rad)
+	d["active_open_rad"] = swing_rad
+	var target_yaw := base_yaw + (swing_rad if opening else 0.0)
+	# Make door non-solid to the player capsule while swinging so it never kicks or traps anyone
+	if dbody:
+		dbody.collision_layer = 8
+	d["swinging"] = true
+	d["pending_solid"] = false
 	var tw := create_tween()
+	tw.set_process_mode(Tween.TWEEN_PROCESS_PHYSICS)
 	tw.set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
-	tw.tween_property(dnode, "rotation:y", target_yaw, 0.42)
+	tw.tween_property(dnode, "rotation:y", target_yaw, 0.38)
+	tw.tween_callback(_on_door_swing_finished.bind(door_idx))
 	d["tween"] = tw
 	doors[door_idx] = d
 	_play_sfx("door_open" if opening else "door_close", 0.85)
@@ -1706,6 +1782,60 @@ func _toggle_door(door_idx: int) -> void:
 	_update_interact_focus()
 	_update_minimap_ui()
 	_sync_hud()
+
+
+func _on_door_swing_finished(door_idx: int) -> void:
+	if door_idx < 0 or door_idx >= doors.size():
+		return
+	var d: Dictionary = doors[door_idx]
+	d["swinging"] = false
+	var dbody: AnimatableBody3D = d["body"] as AnimatableBody3D
+	if _player_overlaps_door(d):
+		if dbody:
+			dbody.collision_layer = 8
+		d["pending_solid"] = true
+	else:
+		if dbody:
+			dbody.collision_layer = 1 | 8
+		d["pending_solid"] = false
+	doors[door_idx] = d
+
+
+func _player_overlaps_door(d: Dictionary) -> bool:
+	if player == null or player_col == null or player_cap == null:
+		return false
+	if player_col.disabled or in_boat or is_seated:
+		return false
+	var dcs := d.get("col_shape", null) as CollisionShape3D
+	if dcs == null or not dcs.is_inside_tree():
+		return false
+	var box_sh := dcs.shape as BoxShape3D
+	if box_sh == null:
+		return false
+	var p_local := dcs.global_transform.affine_inverse() * player_col.global_position
+	var hx := box_sh.size.x * 0.5
+	var hy := box_sh.size.y * 0.5
+	var hz := box_sh.size.z * 0.5
+	var r := PLAYER_RADIUS + 0.03
+	var hh := maxf(player_cap.height * 0.5 - player_cap.radius, 0.0)
+	if absf(p_local.y) > hy + hh + r:
+		return false
+	var dx := maxf(absf(p_local.x) - hx, 0.0)
+	var dz := maxf(absf(p_local.z) - hz, 0.0)
+	return (dx * dx + dz * dz) <= (r * r)
+
+
+func _update_pending_doors() -> void:
+	for i in range(doors.size()):
+		var d: Dictionary = doors[i]
+		if not bool(d.get("pending_solid", false)) or bool(d.get("swinging", false)):
+			continue
+		if not _player_overlaps_door(d):
+			var dbody: AnimatableBody3D = d["body"] as AnimatableBody3D
+			if dbody:
+				dbody.collision_layer = 1 | 8
+			d["pending_solid"] = false
+			doors[i] = d
 
 
 func _toggle_door_by_name(door_name: String) -> bool:
@@ -1797,6 +1927,7 @@ func _enter_boat() -> void:
 	if player_col:
 		player_col.disabled = true
 	boat_speed = 0.0
+	boat_vel = Vector3.ZERO
 	boat_oar_timer = 0.15
 	player.velocity = Vector3.ZERO
 	player.position = boat_root.global_position + Vector3(0.0, 0.65, 0.0)
@@ -1819,6 +1950,7 @@ func _exit_boat() -> void:
 	if player_col:
 		player_col.disabled = false
 	boat_speed = 0.0
+	boat_vel = Vector3.ZERO
 	var ex: Array = meta.get("boat_dock_exit", [-2.8, 0.08, -28.0])
 	var ex_vec := Vector3(float(ex[0]), maxf(float(ex[1]), 0.05), float(ex[2]))
 	var sp: Array = meta.get("spawn_1p", [4.4, 0.05, 18.0])
@@ -1850,7 +1982,7 @@ func _try_set_crouch(want_crouch: bool) -> void:
 	if not want_crouch and player != null and is_inside_tree():
 		# Check headroom clearance before standing back up
 		var from_p := player.global_position + Vector3(0.0, 0.95, 0.0)
-		var to_p := player.global_position + Vector3(0.0, 1.72, 0.0)
+		var to_p := player.global_position + Vector3(0.0, 1.74, 0.0)
 		var q := PhysicsRayQueryParameters3D.create(from_p, to_p)
 		q.collision_mask = 1
 		q.exclude = [player.get_rid()]
@@ -1962,9 +2094,12 @@ func _update_active_zone() -> void:
 	var best_d2 := 7.5 * 7.5
 	for i in range(zones.size()):
 		var zp: Array = zones[i].get("pos", [0, 0, 0])
-		var dz := Vector2(player.position.x - float(zp[0]), player.position.z - float(zp[2])).length_squared()
-		if dz < best_d2:
-			best_d2 = dz
+		var dx := player.position.x - float(zp[0])
+		var dy := (player.position.y - float(zp[1])) * 2.5
+		var dz := player.position.z - float(zp[2])
+		var d2 := dx * dx + dy * dy + dz * dz
+		if d2 < best_d2:
+			best_d2 = d2
 			best_idx = i
 	active_zone_idx = best_idx
 
@@ -1979,7 +2114,10 @@ func _sync_zone_caption() -> void:
 		for i in range(zones.size()):
 			var zp: Array = zones[i].get("pos", [])
 			if zp.size() == 3:
-				var d2 := Vector2(player.position.x - float(zp[0]), player.position.z - float(zp[2])).length_squared()
+				var dx := player.position.x - float(zp[0])
+				var dy := (player.position.y - float(zp[1])) * 2.5
+				var dz := player.position.z - float(zp[2])
+				var d2 := dx * dx + dy * dy + dz * dz
 				if d2 < best_d2:
 					best_d2 = d2
 					best_i = i
@@ -1998,11 +2136,11 @@ func _sync_zone_caption() -> void:
 	current_caption = "%s · %s" % [mode_tag, zshort]
 
 
-func _probe_walk_floor_y(x: float, z: float) -> Variant:
+func _probe_walk_floor_y(x: float, z: float, max_y: float = 1.5) -> Variant:
 	if not is_inside_tree() or player == null:
 		return null
 	var space := get_world_3d().direct_space_state
-	var rq := PhysicsRayQueryParameters3D.create(Vector3(x, 1.5, z), Vector3(x, water_y, z))
+	var rq := PhysicsRayQueryParameters3D.create(Vector3(x, max_y, z), Vector3(x, water_y, z))
 	rq.collision_mask = 1
 	rq.exclude = [player.get_rid()]
 	var hit := space.intersect_ray(rq)
@@ -2017,18 +2155,18 @@ func _probe_walk_floor_y(x: float, z: float) -> Variant:
 	return floor_y
 
 
-func _probe_walk_floor_and_clearance(x: float, z: float) -> Variant:
-	var floor_v: Variant = _probe_walk_floor_y(x, z)
+func _probe_walk_floor_and_clearance(x: float, z: float, max_y: float = 1.5) -> Variant:
+	var floor_v: Variant = _probe_walk_floor_y(x, z, max_y)
 	if floor_v == null:
 		return null
 	var floor_y := float(floor_v)
 	var cap := CapsuleShape3D.new()
-	cap.radius = 0.35
+	cap.radius = PLAYER_RADIUS
 	cap.height = STAND_HEIGHT
 	var sq := PhysicsShapeQueryParameters3D.new()
 	sq.shape = cap
 	sq.collision_mask = 1
-	sq.transform = Transform3D(Basis.IDENTITY, Vector3(x, floor_y + 0.95, z))
+	sq.transform = Transform3D(Basis.IDENTITY, Vector3(x, floor_y + STAND_COL_Y + 0.08, z))
 	sq.exclude = [player.get_rid()]
 	if not get_world_3d().direct_space_state.intersect_shape(sq, 1).is_empty():
 		return null
@@ -2053,7 +2191,7 @@ func _rescue_from_water() -> void:
 	var best_d2 := INF
 	for z in zones:
 		var zp: Array = z.get("pos", [])
-		if zp.size() == 3:
+		if zp.size() == 3 and float(zp[1]) < 1.5:
 			var cand := Vector3(float(zp[0]), maxf(float(zp[1]), 0.08), float(zp[2]))
 			var d2 := player.position.distance_squared_to(cand)
 			if d2 < best_d2:
@@ -2190,16 +2328,21 @@ func _set_view_mode(m: int) -> void:
 		if in_boat:
 			in_boat = false
 			boat_speed = 0.0
+			boat_vel = Vector3.ZERO
 		if is_seated:
 			is_seated = false
 		if player_col:
 			player_col.disabled = false
+		if camera:
+			camera.near = 0.12
 		if presets.size() > 0 and active_preset_idx >= 0 and active_preset_idx < presets.size():
 			var p: Dictionary = presets[active_preset_idx]
 			current_preset_name = str(p.get("name", ""))
 			current_caption = str(p.get("desc", ""))
 	if view_mode != ViewMode.TOUR:
 		auto_tour = false
+		if camera:
+			camera.near = 0.05 if view_mode == ViewMode.FIRST_PERSON else 0.12
 		if player_col and not in_boat and not is_seated:
 			player_col.disabled = false
 		if prev_mode == ViewMode.TOUR:
@@ -2208,24 +2351,26 @@ func _set_view_mode(m: int) -> void:
 			var sp_vec := Vector3(float(sp[0]), maxf(float(sp[1]), 0.05), float(sp[2]))
 			if is_crouching:
 				_apply_crouch_capsule(false)
-			var on_bridge := (cur.z > -5.5 and cur.z < -3.5) or (cur.z > -17.0 and cur.z < -14.6)
+			var on_bridge := (cur.z > -5.9 and cur.z < -3.1) or (cur.z > -17.3 and cur.z < -14.3)
 			var in_canal := absf(cur.x) < 2.05 and cur.z > -19.8 and not on_bridge
-			var in_bounds := cur.x >= -18.0 and cur.x <= 8.6 and cur.z >= -28.8 and cur.z <= 22.2 and cur.y < 3.0
+			var in_bounds := cur.x >= -18.0 and cur.x <= 9.2 and cur.z >= -28.8 and cur.z <= 22.2 and cur.y <= 5.5
 			var target_pos := sp_vec
 			if in_bounds and not in_canal:
-				var floor_v: Variant = _probe_walk_floor_y(cur.x, cur.z)
+				var probe_top := maxf(1.5, cur.y + 0.25)
+				var floor_v: Variant = _probe_walk_floor_y(cur.x, cur.z, probe_top)
 				if floor_v != null:
 					var floor_y := float(floor_v)
-					var cap := CapsuleShape3D.new()
-					cap.radius = 0.35
-					cap.height = STAND_HEIGHT
-					var sq := PhysicsShapeQueryParameters3D.new()
-					sq.shape = cap
-					sq.collision_mask = 1
-					sq.transform = Transform3D(Basis.IDENTITY, Vector3(cur.x, floor_y + 0.95, cur.z))
-					sq.exclude = [player.get_rid()]
-					if get_world_3d().direct_space_state.intersect_shape(sq, 1).is_empty():
-						target_pos = Vector3(cur.x, floor_y + 0.05, cur.z)
+					if floor_y <= 3.35 and cur.y >= floor_y + 0.2 and cur.y <= floor_y + 2.5:
+						var cap := CapsuleShape3D.new()
+						cap.radius = PLAYER_RADIUS
+						cap.height = STAND_HEIGHT
+						var sq := PhysicsShapeQueryParameters3D.new()
+						sq.shape = cap
+						sq.collision_mask = 1
+						sq.transform = Transform3D(Basis.IDENTITY, Vector3(cur.x, floor_y + STAND_COL_Y + 0.08, cur.z))
+						sq.exclude = [player.get_rid()]
+						if get_world_3d().direct_space_state.intersect_shape(sq, 1).is_empty():
+							target_pos = Vector3(cur.x, floor_y + 0.05, cur.z)
 			player.position = target_pos
 			player.velocity = Vector3.ZERO
 		_update_active_zone()
@@ -2636,6 +2781,8 @@ func _physics_process(delta: float) -> void:
 			get_tree().quit(0)
 		return
 
+	_update_pending_doors()
+
 	if view_mode == ViewMode.TOUR:
 		_update_tour_camera(delta)
 	elif in_boat:
@@ -2716,38 +2863,108 @@ func _update_seated_state(delta: float) -> void:
 		_update_player_camera(0.0, delta)
 
 
+func _apply_boat_bumper(np: Vector3, vel: Vector3, normal: Vector3, pen: float, dt: float) -> Dictionary:
+	var n := Vector3(normal.x, 0.0, normal.z).normalized()
+	var out_pos := np
+	var out_vel := vel
+	var out_spd := boat_speed
+	if pen > 0.0:
+		# Progressive soft push out of cushion band (caps deep penetration smoothly without snapping)
+		var push := minf(pen, maxf(pen * minf(1.0, dt * 14.0), pen - 0.16))
+		out_pos += n * maxf(0.0, push)
+	var vn := out_vel.dot(n)
+	if vn < 0.0:
+		var v_norm := n * vn
+		var v_tan := out_vel - v_norm
+		out_vel = v_tan * 0.90 - v_norm * 0.22
+		out_spd *= lerpf(1.0, 0.38, clampf(absf(vn) / 3.8, 0.0, 1.0))
+	return {"pos": out_pos, "vel": out_vel, "spd": out_spd}
+
+
 func _update_boat_movement(delta: float) -> void:
 	if boat_root == null:
 		in_boat = false
 		return
+	var dt := clampf(delta, 0.0, 0.033)
 	var mv := _read_move_input()
 	var thrust := -mv.y
 	var steer := -mv.x
 	var max_fwd := 3.8
 	var max_rev := -2.2
 	var target_spd := thrust * (max_fwd if thrust >= 0.0 else -max_rev)
-	boat_speed = lerpf(boat_speed, target_spd, minf(1.0, delta * 3.2))
-	var yaw_delta := steer * 1.08 * delta * (0.65 + 0.35 * clampf(absf(boat_speed) / 2.2, 0.0, 1.0))
+	boat_speed = lerpf(boat_speed, target_spd, minf(1.0, dt * 3.2))
+	var yaw_delta := steer * 1.08 * dt * (0.65 + 0.35 * clampf(absf(boat_speed) / 2.2, 0.0, 1.0))
 	boat_yaw += yaw_delta
 	cam_yaw += yaw_delta
 
 	var fwd := Vector3(-sin(boat_yaw), 0.0, -cos(boat_yaw))
-	var np := boat_root.position + fwd * boat_speed * delta
+	var desired_vel := fwd * boat_speed
+	boat_vel = boat_vel.lerp(desired_vel, minf(1.0, dt * 4.5))
+	var np := boat_root.position + boat_vel * dt
+
+	# Soft cushioned bumper reflection + tangential slide along pond bounds
+	var edge_buf := 0.45
+	if np.x < BOAT_MIN_X + edge_buf:
+		var r := _apply_boat_bumper(np, boat_vel, Vector3(1.0, 0.0, 0.0), (BOAT_MIN_X + edge_buf) - np.x, dt)
+		np = r["pos"]
+		boat_vel = r["vel"]
+		boat_speed = float(r["spd"])
+	elif np.x > BOAT_MAX_X - edge_buf:
+		var r := _apply_boat_bumper(np, boat_vel, Vector3(-1.0, 0.0, 0.0), np.x - (BOAT_MAX_X - edge_buf), dt)
+		np = r["pos"]
+		boat_vel = r["vel"]
+		boat_speed = float(r["spd"])
+	if np.z < BOAT_MIN_Z + edge_buf:
+		var r := _apply_boat_bumper(np, boat_vel, Vector3(0.0, 0.0, 1.0), (BOAT_MIN_Z + edge_buf) - np.z, dt)
+		np = r["pos"]
+		boat_vel = r["vel"]
+		boat_speed = float(r["spd"])
+	elif np.z > BOAT_MAX_Z - edge_buf:
+		var r := _apply_boat_bumper(np, boat_vel, Vector3(0.0, 0.0, -1.0), np.z - (BOAT_MAX_Z - edge_buf), dt)
+		np = r["pos"]
+		boat_vel = r["vel"]
+		boat_speed = float(r["spd"])
+
+	# Soft rounded-box bumper around boat pier pilings (x in [-4.5, -1.1], z > -28.9)
+	var pier_min_x := -4.45
+	var pier_max_x := -1.15
+	var pier_min_z := -28.85
+	var pier_max_z := BOAT_MAX_Z + 1.0
+	var pier_r := 0.55
+	var cx := clampf(np.x, pier_min_x, pier_max_x)
+	var cz := clampf(np.z, pier_min_z, pier_max_z)
+	var diff := Vector3(np.x - cx, 0.0, np.z - cz)
+	var d_pier := diff.length()
+	if d_pier < pier_r:
+		var n_pier := Vector3(0.0, 0.0, -1.0)
+		var pen_pier := pier_r - d_pier
+		if d_pier > 0.001:
+			n_pier = diff / d_pier
+		else:
+			var d_z := absf(np.z - pier_min_z)
+			var d_xl := absf(np.x - pier_min_x)
+			var d_xr := absf(pier_max_x - np.x)
+			if d_z <= d_xl and d_z <= d_xr:
+				n_pier = Vector3(0.0, 0.0, -1.0)
+				pen_pier = pier_r + d_z
+			elif d_xl <= d_xr:
+				n_pier = Vector3(-1.0, 0.0, 0.0)
+				pen_pier = pier_r + d_xl
+			else:
+				n_pier = Vector3(1.0, 0.0, 0.0)
+				pen_pier = pier_r + d_xr
+		var rp := _apply_boat_bumper(np, boat_vel, n_pier, pen_pier, dt)
+		np = rp["pos"]
+		boat_vel = rp["vel"]
+		boat_speed = float(rp["spd"])
+
 	np.x = clampf(np.x, BOAT_MIN_X, BOAT_MAX_X)
 	np.z = clampf(np.z, BOAT_MIN_Z, BOAT_MAX_Z)
-	# Keep hull from clipping straight through the boat pier pilings (x in [-4.5, -1.1], z > -29.4)
-	if np.z > -29.4 and np.x > -4.6 and np.x < -1.0:
-		if boat_root.position.z <= -29.4:
-			np.z = -29.4
-		elif boat_root.position.x <= -4.6:
-			np.x = -4.6
-		else:
-			np.x = -1.0
 	np.y = boat_base_y + sin(elapsed_time * 1.35) * 0.052 + clampf(absf(boat_speed) * 0.008, 0.0, 0.03)
 	boat_root.position = np
 	boat_root.rotation.y = boat_yaw
-	boat_root.rotation.z = lerpf(boat_root.rotation.z, steer * 0.065 + sin(elapsed_time * 0.95) * 0.025, minf(1.0, delta * 6.0))
-	boat_root.rotation.x = lerpf(boat_root.rotation.x, -boat_speed * 0.018 + cos(elapsed_time * 0.72) * 0.014, minf(1.0, delta * 6.0))
+	boat_root.rotation.z = lerpf(boat_root.rotation.z, steer * 0.065 + sin(elapsed_time * 0.95) * 0.025, minf(1.0, dt * 6.0))
+	boat_root.rotation.x = lerpf(boat_root.rotation.x, -boat_speed * 0.018 + cos(elapsed_time * 0.72) * 0.014, minf(1.0, dt * 6.0))
 	if boat_interact_body:
 		boat_interact_body.position = boat_root.global_position + Vector3(0.0, 0.85, 0.0)
 
@@ -2755,46 +2972,98 @@ func _update_boat_movement(delta: float) -> void:
 	player.velocity = Vector3.ZERO
 
 	if absf(boat_speed) > 0.45:
-		boat_oar_timer -= delta
+		boat_oar_timer -= dt
 		if boat_oar_timer <= 0.0:
 			boat_oar_timer = lerpf(1.45, 0.85, clampf(absf(boat_speed) / 3.8, 0.0, 1.0))
 			_play_sfx("oar", 0.58, randf_range(0.88, 1.08))
 
 	if view_mode == ViewMode.FIRST_PERSON:
+		camera.near = 0.05
 		camera.global_position = boat_root.global_position + Vector3(0.0, 1.38, 0.0)
 		camera.rotation = Vector3(cam_pitch, cam_yaw, boat_root.rotation.z * 0.35)
-		camera.fov = lerpf(camera.fov, 64.0 if absf(boat_speed) > 2.2 else 62.0, minf(1.0, delta * 6.0))
+		camera.fov = lerpf(camera.fov, 64.0 if absf(boat_speed) > 2.2 else 62.0, minf(1.0, dt * 6.0))
 	else:
+		camera.near = 0.12
 		var pivot := boat_root.global_position + Vector3(0.0, 1.25, 0.0)
 		var cp := cos(clampf(cam_pitch, -0.75, 0.40))
 		var back := Vector3(sin(cam_yaw) * cp, -sin(clampf(cam_pitch, -0.75, 0.40)), cos(cam_yaw) * cp)
 		var desired := pivot + back * maxf(third_person_dist, 5.2)
-		var q := PhysicsRayQueryParameters3D.create(pivot, desired)
-		q.collision_mask = 1
-		q.exclude = [player.get_rid()]
-		var hit := get_world_3d().direct_space_state.intersect_ray(q)
-		camera.global_position = desired if hit.is_empty() else (hit["position"] as Vector3) - back * 0.28
+		camera.global_position = _sweep_camera_pos(pivot, desired, 0.20)
 		camera.look_at(pivot, Vector3.UP)
-		camera.fov = lerpf(camera.fov, 60.0, minf(1.0, delta * 6.0))
+		camera.fov = lerpf(camera.fov, 60.0, minf(1.0, dt * 6.0))
 
 
 func _update_player_movement(delta: float) -> void:
+	var dt := clampf(delta, 0.0, 0.033)
+	if dt <= 0.0:
+		var idle_spd := Vector2(player.velocity.x, player.velocity.z).length()
+		_update_player_camera(idle_spd, 0.0, false)
+		return
 	var input_dir := _read_move_input()
 	var sprinting := (Input.is_action_pressed("sprint") or touch_sprint_active) and not is_crouching
 	var spd := CROUCH_SPEED if is_crouching else (SPRINT_SPEED if sprinting else WALK_SPEED)
 	var fwd := Vector3(-sin(cam_yaw), 0.0, -cos(cam_yaw))
 	var right := Vector3(cos(cam_yaw), 0.0, -sin(cam_yaw))
 	var wish := (right * input_dir.x - fwd * input_dir.y) * spd
-	player.velocity.x = lerpf(player.velocity.x, wish.x, minf(1.0, delta * 12.0))
-	player.velocity.z = lerpf(player.velocity.z, wish.z, minf(1.0, delta * 12.0))
-	if not player.is_on_floor():
-		player.velocity.y -= 12.5 * delta
-	elif not world_map_open and not reader_open and Input.is_action_just_pressed("jump"):
+	var prev_h_spd := Vector2(player.velocity.x, player.velocity.z).length()
+	player.velocity.x = lerpf(player.velocity.x, wish.x, minf(1.0, dt * 12.0))
+	player.velocity.z = lerpf(player.velocity.z, wish.z, minf(1.0, dt * 12.0))
+	if player.is_on_floor() and not world_map_open and not reader_open and Input.is_action_just_pressed("jump"):
 		if is_crouching:
 			_try_set_crouch(false)
 		else:
 			player.velocity.y = 4.8
-	player.move_and_slide()
+
+	# Sub-step movement so max displacement per physics sweep stays <= 0.14m (physically prevents tunneling)
+	var true_vel := player.velocity
+	var max_h_disp := Vector2(true_vel.x, true_vel.z).length() * dt
+	var max_v_disp := absf(true_vel.y) * dt
+	var substeps := clampi(int(ceil(maxf(max_h_disp, max_v_disp) / MAX_STEP_DISP)), 1, 3)
+	var sub_dt := dt / float(substeps)
+	var phys_dt := maxf(get_physics_process_delta_time(), 0.001)
+	var v_scale := sub_dt / phys_dt
+	var hit_wall := false
+	for _s in range(substeps):
+		if not player.is_on_floor():
+			true_vel.y -= 12.5 * sub_dt
+		player.velocity = true_vel * v_scale
+		player.move_and_slide()
+		true_vel = player.velocity / v_scale
+		if player.is_on_floor() and true_vel.y < 0.0:
+			true_vel.y = 0.0
+		# Kill wall kick-back & velocity buildup by sliding horizontal velocity cleanly along wall tangent
+		if player.is_on_wall():
+			hit_wall = true
+			var wn := player.get_wall_normal()
+			var wn_h := Vector3(wn.x, 0.0, wn.z)
+			if wn_h.length_squared() > 1e-6:
+				wn_h = wn_h.normalized()
+				var vh := Vector3(true_vel.x, 0.0, true_vel.z)
+				vh -= wn_h * minf(0.0, vh.dot(wn_h))
+				true_vel.x = vh.x
+				true_vel.z = vh.z
+		for ci in range(player.get_slide_collision_count()):
+			var sc := player.get_slide_collision(ci)
+			if sc == null:
+				continue
+			var n := sc.get_normal()
+			if absf(n.y) < 0.5:
+				hit_wall = true
+				var nh := Vector3(n.x, 0.0, n.z)
+				if nh.length_squared() > 1e-6:
+					nh = nh.normalized()
+					var vh2 := Vector3(true_vel.x, 0.0, true_vel.z)
+					vh2 -= nh * minf(0.0, vh2.dot(nh))
+					true_vel.x = vh2.x
+					true_vel.z = vh2.z
+	if hit_wall:
+		var post_h := Vector2(true_vel.x, true_vel.z)
+		var max_allowed_h := maxf(prev_h_spd, Vector2(wish.x, wish.z).length()) + 0.01
+		if post_h.length() > max_allowed_h:
+			post_h = post_h.normalized() * max_allowed_h
+			true_vel.x = post_h.x
+			true_vel.z = post_h.y
+	player.velocity = true_vel
 
 	# Detect floor surface for surface-aware footsteps
 	if player.is_on_floor():
@@ -2804,7 +3073,7 @@ func _update_player_movement(delta: float) -> void:
 			if collider and collider.has_meta("surface"):
 				current_surface = str(collider.get_meta("surface"))
 
-	# Water rescue (never teleport a player standing on valid walk decks / canal steps)
+	# Water rescue (never teleport a player standing on valid walk decks / canal steps / balcony stairs)
 	var submerged := player.position.y < water_y - 0.18
 	var off_floor_in_water := (not player.is_on_floor()) and player.position.y < water_y + 0.04
 	if (submerged or off_floor_in_water) and not in_boat and not is_seated:
@@ -2812,7 +3081,7 @@ func _update_player_movement(delta: float) -> void:
 
 	var h_speed := Vector2(player.velocity.x, player.velocity.z).length()
 	if h_speed > 0.2:
-		bob_time += delta * (7.5 if sprinting else (4.1 if is_crouching else 5.2))
+		bob_time += dt * (7.5 if sprinting else (4.1 if is_crouching else 5.2))
 		var step_phase := int(floor(bob_time / PI))
 		if step_phase != last_step_phase:
 			last_step_phase = step_phase
@@ -2820,7 +3089,35 @@ func _update_player_movement(delta: float) -> void:
 				var s_vol := 0.36 if is_crouching else (0.72 if sprinting else 0.56)
 				_play_sfx("step_" + current_surface, s_vol, randf_range(0.94, 1.07))
 
-	_update_player_camera(h_speed, delta, sprinting)
+	_update_player_camera(h_speed, dt, sprinting)
+
+
+func _sweep_camera_pos(pivot: Vector3, desired: Vector3, min_dist: float = 0.12) -> Vector3:
+	var motion := desired - pivot
+	var dist := motion.length()
+	if dist < 0.001 or not is_inside_tree() or cam_sweep_sphere == null:
+		return desired
+	var dir_n := motion / dist
+	if spring_arm:
+		spring_arm.spring_length = dist
+		spring_arm.global_position = pivot
+		if absf(dir_n.dot(Vector3.UP)) < 0.99:
+			spring_arm.look_at(pivot - dir_n, Vector3.UP)
+	var sq := PhysicsShapeQueryParameters3D.new()
+	sq.shape = cam_sweep_sphere
+	sq.collision_mask = 1  # solid architecture/doors/railings only, never invisible layer-8 triggers
+	sq.margin = CAM_SPHERE_MARGIN
+	sq.transform = Transform3D(Basis.IDENTITY, pivot)
+	sq.motion = motion
+	if player:
+		sq.exclude = [player.get_rid()]
+	var res := get_world_3d().direct_space_state.cast_motion(sq)
+	if res.size() >= 2:
+		var safe_frac := clampf(float(res[0]), 0.0, 1.0)
+		if safe_frac < 0.999:
+			var hit_dist := clampf(safe_frac * dist - CAM_SPHERE_MARGIN, min_dist, dist)
+			return pivot + dir_n * hit_dist
+	return desired
 
 
 func _update_player_camera(h_speed: float, delta: float, sprinting: bool = false) -> void:
@@ -2828,12 +3125,14 @@ func _update_player_camera(h_speed: float, delta: float, sprinting: bool = false
 	eye_y_cur = lerpf(eye_y_cur, target_eye, 1.0 if delta <= 0.0 else minf(1.0, delta * 11.0))
 
 	if view_mode == ViewMode.FIRST_PERSON:
-		var bob_y := sin(bob_time) * (0.022 if is_crouching else 0.038) if (h_speed > 0.2 and player.is_on_floor()) else 0.0
+		camera.near = 0.05
+		var bob_y := sin(bob_time) * (0.018 if is_crouching else 0.028) if (h_speed > 0.2 and player.is_on_floor()) else 0.0
 		camera.global_position = player.global_position + Vector3(0.0, eye_y_cur + bob_y, 0.0)
 		camera.rotation = Vector3(cam_pitch, cam_yaw, 0.0)
 		var target_fov := 68.0 if (sprinting and h_speed > 4.6) else 62.0
 		camera.fov = target_fov if delta <= 0.0 else lerpf(camera.fov, target_fov, minf(1.0, delta * 8.0))
 	else:
+		camera.near = 0.12
 		player_visual.rotation.y = cam_yaw
 		var crouch_sy := 0.72 if is_crouching else 1.0
 		player_visual.scale.y = crouch_sy if delta <= 0.0 else lerpf(player_visual.scale.y, crouch_sy, minf(1.0, delta * 10.0))
@@ -2859,11 +3158,7 @@ func _update_player_camera(h_speed: float, delta: float, sprinting: bool = false
 		var cp := cos(clampf(cam_pitch, -0.85, 0.35))
 		var back := Vector3(sin(cam_yaw) * cp, -sin(clampf(cam_pitch, -0.85, 0.35)), cos(cam_yaw) * cp)
 		var desired := pivot + back * third_person_dist
-		var q := PhysicsRayQueryParameters3D.create(pivot, desired)
-		q.collision_mask = 1  # collide with solid architecture/doors only, never invisible layer-8 triggers!
-		q.exclude = [player.get_rid()]
-		var hit := get_world_3d().direct_space_state.intersect_ray(q)
-		camera.global_position = desired if hit.is_empty() else (hit["position"] as Vector3) - back * 0.28
+		camera.global_position = _sweep_camera_pos(pivot, desired, 0.12)
 		camera.look_at(pivot, Vector3.UP)
 		var target_fov := 64.0 if (sprinting and h_speed > 4.6) else 58.0
 		camera.fov = target_fov if delta <= 0.0 else lerpf(camera.fov, target_fov, minf(1.0, delta * 8.0))
