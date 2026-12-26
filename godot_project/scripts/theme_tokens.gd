@@ -6,14 +6,28 @@ extends RefCounted
 
 const LOGO_PATH := "res://assets/icons/logo_emblem.png"
 const SPLASH_PATH := "res://assets/icons/splash_logo.png"
+const UI_ICON_DIR := "res://assets/icons/ui/"
 
 static var _cached_logo: Texture2D
+static var _cached_ui_icons: Dictionary = {}
 
 
 static func get_logo() -> Texture2D:
 	if _cached_logo == null and ResourceLoader.exists(LOGO_PATH):
 		_cached_logo = load(LOGO_PATH) as Texture2D
 	return _cached_logo
+
+
+static func get_ui_icon(icon_name: String) -> Texture2D:
+	if _cached_ui_icons.has(icon_name):
+		return _cached_ui_icons[icon_name] as Texture2D
+	var path := UI_ICON_DIR + icon_name + ".png"
+	if ResourceLoader.exists(path):
+		var tex := load(path) as Texture2D
+		_cached_ui_icons[icon_name] = tex
+		return tex
+	_cached_ui_icons[icon_name] = null
+	return null
 
 
 static func palette(theme_id: int) -> Dictionary:
@@ -126,23 +140,37 @@ static func make_btn(text: String, fsize: int, pad_x: int, pad_y: int, radius: i
 
 static func style_btn(entry: Dictionary, p: Dictionary, is_active: bool) -> void:
 	entry["active"] = is_active
+	var fg: Color = p["btn_active_text"] if is_active else p["text"]
+	var bg: Color = p["btn_active"] if is_active else p["btn_bg"]
+	var bd: Color = p["btn_active"] if is_active else p["btn_border"]
+	var hv: Color = p["btn_active"] if is_active else p["btn_hover"]
+	var hbd: Color = p["btn_active"] if is_active else p["panel_border"]
+	var tint_ic := bool(entry.get("tint_icon", false))
+	# Skip redundant StyleBox/theme mutations to avoid costly Godot font-fallback invalidation stalls
+	if (
+		entry.has("_s_act")
+		and bool(entry["_s_act"]) == is_active
+		and (entry["_s_fg"] as Color) == fg
+		and (entry["_s_bg"] as Color) == bg
+		and (entry["_s_bd"] as Color) == bd
+	):
+		return
+	entry["_s_act"] = is_active
+	entry["_s_fg"] = fg
+	entry["_s_bg"] = bg
+	entry["_s_bd"] = bd
 	var b: Button = entry["btn"]
 	var sn: StyleBoxFlat = entry["n"]
 	var sh: StyleBoxFlat = entry["h"]
-	if is_active:
-		sn.bg_color = p["btn_active"]
-		sn.border_color = p["btn_active"]
-		sh.bg_color = p["btn_active"]
-		sh.border_color = p["btn_active"]
-		for c in ["font_color", "font_hover_color", "font_pressed_color", "font_focus_color"]:
-			b.add_theme_color_override(c, p["btn_active_text"])
-	else:
-		sn.bg_color = p["btn_bg"]
-		sn.border_color = p["btn_border"]
-		sh.bg_color = p["btn_hover"]
-		sh.border_color = p["panel_border"]
-		for c in ["font_color", "font_hover_color", "font_pressed_color", "font_focus_color"]:
-			b.add_theme_color_override(c, p["text"])
+	sn.bg_color = bg
+	sn.border_color = bd
+	sh.bg_color = hv
+	sh.border_color = hbd
+	for c in ["font_color", "font_hover_color", "font_pressed_color", "font_focus_color"]:
+		b.add_theme_color_override(c, fg)
+	if tint_ic:
+		for ck in ["icon_normal_color", "icon_hover_color", "icon_pressed_color", "icon_focus_color"]:
+			b.add_theme_color_override(ck, fg)
 
 
 static func dot_tex(fill: Color, edge: Color, r: int = 8) -> ImageTexture:

@@ -960,14 +960,21 @@ func _rebuild_zone_buttons() -> void:
 
 func _style_zone_buttons(p: Dictionary) -> void:
 	var act_txt: Color = p["btn_active_text"]
+	var theme_key: Color = p["text"]
 	for ze in zone_entries:
 		var is_act := (int(ze["idx"]) == active_zone_idx)
+		if ze.has("_s_act") and bool(ze["_s_act"]) == is_act and (ze["_s_fg"] as Color) == theme_key:
+			continue
+		ze["_s_act"] = is_act
+		ze["_s_fg"] = theme_key
 		var sn: StyleBoxFlat = ze["n"]
 		var sh: StyleBoxFlat = ze["h"]
 		var bb: StyleBoxFlat = ze["badge_box"]
 		var bl: Label = ze["badge_lbl"]
 		var nl: Label = ze["name_lbl"]
 		var dl: Label = ze["dist_lbl"]
+		if not nl.has_theme_color_override("font_color"):
+			nl.add_theme_color_override("font_color", Color.WHITE)
 		if is_act:
 			sn.bg_color = p["btn_active"]
 			sn.border_color = p["btn_active"]
@@ -975,7 +982,7 @@ func _style_zone_buttons(p: Dictionary) -> void:
 			sh.border_color = p["btn_active"]
 			bb.bg_color = Color(act_txt.r, act_txt.g, act_txt.b, 0.22)
 			bl.add_theme_color_override("font_color", act_txt)
-			nl.add_theme_color_override("font_color", act_txt)
+			nl.self_modulate = act_txt
 			dl.add_theme_color_override("font_color", Color(act_txt.r, act_txt.g, act_txt.b, 0.88))
 		else:
 			sn.bg_color = p["card_item_bg"]
@@ -984,7 +991,7 @@ func _style_zone_buttons(p: Dictionary) -> void:
 			sh.border_color = p["panel_border"]
 			bb.bg_color = p["keycap_bg"]
 			bl.add_theme_color_override("font_color", p["accent"])
-			nl.add_theme_color_override("font_color", p["text"])
+			nl.self_modulate = p["text"]
 			dl.add_theme_color_override("font_color", p["text_muted"])
 
 
@@ -1243,17 +1250,23 @@ func sync_state(st: Dictionary) -> void:
 	(btn_fs["btn"] as Button).visible = not collapsed
 	dock_panel.visible = not collapsed
 	inspector.visible = panel_open and not collapsed
-	caption_pill.visible = (not collapsed) and (not str(st.get("caption", "")).is_empty())
-	caption_lbl.text = str(st.get("caption", ""))
+	var cap_txt := str(st.get("caption", ""))
+	caption_pill.visible = (not collapsed) and (not cap_txt.is_empty())
+	if caption_lbl.text != cap_txt:
+		caption_lbl.text = cap_txt
 	var pname := str(st.get("preset_name", ""))
-	brand_sub.text = pname if not pname.is_empty() else "v4.1 · Fluent Desktop"
+	var sub_txt := pname if not pname.is_empty() else "v4.1 · Fluent Desktop"
+	if brand_sub.text != sub_txt:
+		brand_sub.text = sub_txt
 
 	var touch_vis := show_touch and (vm != 2) and not collapsed and (not world_map_open) and (not reader_open)
 	_last_touch_vis = touch_vis
 	joystick.visible = touch_vis
 	(btn_jump["btn"] as Button).visible = touch_vis
 	(btn_sprint["btn"] as Button).visible = touch_vis
-	(btn_sprint["btn"] as Button).text = "Chạy: Bật" if bool(st.get("touch_sprint", false)) else "Chạy"
+	var sp_txt := "Chạy: Bật" if bool(st.get("touch_sprint", false)) else "Chạy"
+	if (btn_sprint["btn"] as Button).text != sp_txt:
+		(btn_sprint["btn"] as Button).text = sp_txt
 	ThemeTokens.style_btn(btn_sprint, p, bool(st.get("touch_sprint", false)))
 	if minimap_card:
 		var mm_by := -230 if touch_vis else -14
@@ -1268,28 +1281,49 @@ func sync_state(st: Dictionary) -> void:
 	var n: float = float(st.get("night", 0.08))
 	if not insp_time_sl.is_dragging():
 		insp_time_sl.set_value_no_signal(n)
-		insp_time_val.text = "%d%%" % int(round(n * 100.0))
-	(btn_sun["btn"] as Button).text = "Đêm → Sáng" if n > 0.5 else "Sáng → Đêm"
-	ThemeTokens.style_btn(btn_auto, p, bool(st.get("auto_tour", false)))
-	(btn_auto["btn"] as Button).text = "Dừng" if bool(st.get("auto_tour", false)) else "Auto"
+		var nt_txt := "%d%%" % int(round(n * 100.0))
+		if insp_time_val.text != nt_txt:
+			insp_time_val.text = nt_txt
+	var sun_txt := "Đêm / Sáng" if n > 0.5 else "Sáng / Đêm"
+	if (btn_sun["btn"] as Button).text != sun_txt:
+		(btn_sun["btn"] as Button).text = sun_txt
+	var auto_on := bool(st.get("auto_tour", false))
+	ThemeTokens.style_btn(btn_auto, p, auto_on)
+	var auto_txt := "Dừng" if auto_on else "Auto"
+	if (btn_auto["btn"] as Button).text != auto_txt:
+		(btn_auto["btn"] as Button).text = auto_txt
 	ThemeTokens.style_btn(btn_insp, p, panel_open)
 	ThemeTokens.style_btn(btn_map_pill, p, world_map_open)
-	ThemeTokens.style_btn(btn_gfx, p, bool(st.get("high_quality", true)))
-	(btn_gfx["btn"] as Button).text = "Đồ họa: Cao" if bool(st.get("high_quality", true)) else "Đồ họa: Nhẹ"
-	ThemeTokens.style_btn(btn_vsync, p, bool(st.get("vsync", true)))
-	(btn_vsync["btn"] as Button).text = "VSync: Bật" if bool(st.get("vsync", true)) else "VSync: Tắt"
-	(btn_audio["btn"] as Button).text = "Âm: Tắt" if bool(st.get("audio_muted", false)) else "Âm: Bật"
+	var hq := bool(st.get("high_quality", true))
+	ThemeTokens.style_btn(btn_gfx, p, hq)
+	var gfx_txt := "Đồ họa: Cao" if hq else "Đồ họa: Nhẹ"
+	if (btn_gfx["btn"] as Button).text != gfx_txt:
+		(btn_gfx["btn"] as Button).text = gfx_txt
+	var vs_on := bool(st.get("vsync", true))
+	ThemeTokens.style_btn(btn_vsync, p, vs_on)
+	var vs_txt := "VSync: Bật" if vs_on else "VSync: Tắt"
+	if (btn_vsync["btn"] as Button).text != vs_txt:
+		(btn_vsync["btn"] as Button).text = vs_txt
+	var aud_txt := "Âm: Tắt" if bool(st.get("audio_muted", false)) else "Âm: Bật"
+	if (btn_audio["btn"] as Button).text != aud_txt:
+		(btn_audio["btn"] as Button).text = aud_txt
 	if not insp_vol_sl.is_dragging():
 		insp_vol_sl.set_value_no_signal(float(st.get("volume", 0.75)))
 	if not insp_sens_sl.is_dragging():
 		var ms: float = float(st.get("mouse_sens", 0.0044))
 		insp_sens_sl.set_value_no_signal(ms)
-		insp_sens_val.text = "%.1fx" % (ms / 0.0044)
+		var sv_txt := "%.1fx" % (ms / 0.0044)
+		if insp_sens_val.text != sv_txt:
+			insp_sens_val.text = sv_txt
 	ThemeTokens.style_btn(btn_touch, p, show_touch)
-	(btn_touch["btn"] as Button).text = "Ẩn nút cảm ứng" if show_touch else "Bật nút cảm ứng"
+	var tch_txt := "Ẩn nút cảm ứng" if show_touch else "Bật nút cảm ứng"
+	if (btn_touch["btn"] as Button).text != tch_txt:
+		(btn_touch["btn"] as Button).text = tch_txt
 	ThemeTokens.style_btn(btn_fps_tog, p, bool(st.get("stats_visible", false)))
 	stats_pill.visible = bool(st.get("stats_visible", false)) and not collapsed
-	(btn_hide["btn"] as Button).text = "Mở HUD" if collapsed else "Ẩn HUD"
+	var hd_txt := "Mở HUD" if collapsed else "Ẩn HUD"
+	if (btn_hide["btn"] as Button).text != hd_txt:
+		(btn_hide["btn"] as Button).text = hd_txt
 
 	var sc_key := int(round(float(st.get("render_scale", 1.0)) * 100.0))
 	for k in scale_btns:
@@ -1308,8 +1342,12 @@ func sync_state(st: Dictionary) -> void:
 	_last_prompt_text = eff_prompt
 	if not eff_prompt.is_empty():
 		var parts := _split_prompt(eff_prompt)
-		interact_key_lbl.text = str(parts["key"])
-		interact_lbl.text = str(parts["text"])
+		var pk := str(parts["key"])
+		var pt := str(parts["text"])
+		if interact_key_lbl.text != pk:
+			interact_key_lbl.text = pk
+		if interact_lbl.text != pt:
+			interact_lbl.text = pt
 
 	var chips: PackedStringArray = []
 	if is_crouching:
@@ -1319,7 +1357,8 @@ func sync_state(st: Dictionary) -> void:
 	elif is_seated:
 		chips.append("Đang ngồi nghỉ")
 	_last_state_text = " · ".join(chips)
-	state_chip_lbl.text = _last_state_text
+	if state_chip_lbl.text != _last_state_text:
+		state_chip_lbl.text = _last_state_text
 
 	_update_crosshair_style(p)
 	_refresh_overlay_visibility()

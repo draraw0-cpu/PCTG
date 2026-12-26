@@ -133,5 +133,12 @@
 - [x] Chạy lại `tests/test_challenge_regressions.py` bản chưa vá (17/17 checks) & chạy GitHub Actions v4.1.0 (run `51900672285` xanh trong 1m56s)
 
 ## Đóng gói không nén `.zip` & bổ sung Linux AppImage
-- [ ] `.github/workflows/build.yml`: bỏ nén `.zip` cho toàn bộ artifact (`archive: false`, `if-no-files-found: error`, bỏ `CoTranHuyChau-windows-x86_64.zip` → tải trực tiếp `CoTranHuyChau.exe` + `CoTranHuyChau.pck`), thêm bước build & verify `CoTranHuyChau-x86_64.AppImage` bằng `appimagetool` `1.9.1` xác thực SHA256 (`desktop-file-validate`, `ELF` + `AI\x02`, `--appimage-extract` SHA256/`GDPC`), giữ `skip-decompress: true` ở job `release`, cập nhật `README.md`
-- [ ] Push lên `origin/main`, chạy GitHub Actions và kiểm chứng danh sách artifact thô & log verify AppImage
+- [x] `.github/workflows/build.yml`: bỏ nén `.zip` cho toàn bộ artifact (`archive: false`, `if-no-files-found: error`, bỏ `CoTranHuyChau-windows-x86_64.zip` → tải trực tiếp `CoTranHuyChau.exe` + `CoTranHuyChau.pck`), thêm bước build & verify `CoTranHuyChau-x86_64.AppImage` bằng `appimagetool` `1.9.1` xác thực SHA256 (`desktop-file-validate`, `ELF` + `AI\x02`, `--appimage-extract` SHA256/`GDPC`), giữ `skip-decompress: true` ở job `release`, cập nhật `README.md`
+- [x] Push lên `origin/main` (`3faa445`), GitHub Actions run `51922824783` xanh (`~1m53s`), đủ 5 artifact thô không `.zip`
+
+## Khử lag/khựng, đóng khe hở 3D & đồng bộ vật lý (v4.1 polish)
+- [x] Profiling khung hình trực tiếp (`Mesa Intel HD 5500`, X11): phát hiện `btn_auto` (`'▶'` `115.2 ms`), `btn_menu` (`'≡'` `103.9 ms`) và `zone_btns` CJK (`33.9 ms`) kích hoạt quét `fontconfig` mỗi lần `_sync_hud()`, cùng `profile.refl_interval` chưa được áp dụng
+- [x] `theme_tokens.gd`, `hud_{linux,windows,android}.gd`, `minimap_widget.gd`, `main.gd`: thay icon PNG, dùng `self_modulate` + dirty-cache; ép `refl_interval`; bỏ `_apply_safe_area()` khỏi `_sync_hud()`; cache texture/query/buffer; `sync_state()` steady `238.4–359.7 ms → 3.56–5.44 ms`, `0` khung hình `>40 ms` trên cả 6 chặng
+- [x] `scripts/build_huizhou_town.py` (`huizhou_town.glb` `7177 KB`, `60,296` Blender tris, `150` colliders, `36` walk_decks): sửa bậc kênh, `canal_step_edge`, ván đáy & dốc đá `bridge_flat`/`bridge_arch`, cột hiên, bảng phấn chữ A, đế đá tròn `court_urn`, `Banner_RuYi`, dây festoon đèn cá chép, gầm & lan can cầu thang `balcony_landing_rail_s_w`, `Sign_ChaJueJue_V`, `teahouse_stool_0..3`, `Door_PondGate`/`pond_gate_return_w`, ván đáy & cột góc `pond_boardwalk`/`boat_pier`
+- [x] Xác minh: chụp cận cảnh `fix_01..10` + `fix2_01..04` kiểm tra bằng mắt, `audit_gaps_and_physics.py` (`Town_Ceramic`/`Props_DetailStone` `0` đảo lơ lửng, `6/6` cửa `overlaps=[]`), `verify_pctg.py --run-probe` (`5/5 PASS`), `test_challenge_regressions.py` (`17/17 PASS`)
+- [ ] Commit, push qua `gh api` và xác nhận GitHub Actions xanh

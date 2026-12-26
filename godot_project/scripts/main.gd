@@ -25,7 +25,7 @@ const CROUCH_EYE_Y := 1.02
 const WALK_SPEED := 4.2
 const SPRINT_SPEED := 6.8
 const CROUCH_SPEED := 2.4
-const MAX_STEP_DISP := 0.10
+const MAX_STEP_DISP := 0.12
 const DOOR_COL_MIN_THICK := 0.22
 const CAM_SPHERE_RADIUS := 0.24
 const CAM_SPHERE_MARGIN := 0.06
@@ -71,9 +71,22 @@ var sfx_cursor: int = 0
 var refl_vp: SubViewport
 var refl_cam: Camera3D
 var refl_frame_counter: int = 0
+var _refl_skip_counter: int = 0
 var last_refl_xf: Transform3D = Transform3D.IDENTITY
 var _refl_dirty: bool = false
 var _last_night_drag_refl_ms: int = 0
+var _tex_cache: Dictionary = {}
+var _last_boat_xz: Vector2 = Vector2(9999.0, 9999.0)
+var _doors_state_cache: Array = []
+var _ray_query: PhysicsRayQueryParameters3D = PhysicsRayQueryParameters3D.new()
+var _shape_query: PhysicsShapeQueryParameters3D = PhysicsShapeQueryParameters3D.new()
+var _wall_normals_buf: Array[Vector3] = []
+var _stats_accum: float = 0.0
+var _sig_prompt: String = ""
+var _sig_kind: String = ""
+var _sig_preset: String = ""
+var _sig_flags: int = -1
+var _sig_zone: int = -99
 
 # Player / Avatar / Camera
 var player: CharacterBody3D
@@ -499,7 +512,11 @@ func _load_and_patch_town() -> void:
 
 
 func _load_tex(fname: String) -> Texture2D:
-	return load("res://assets/textures/" + fname) as Texture2D
+	if _tex_cache.has(fname):
+		return _tex_cache[fname] as Texture2D
+	var tex := load("res://assets/textures/" + fname) as Texture2D
+	_tex_cache[fname] = tex
+	return tex
 
 
 func _get_current_water_tier() -> float:
@@ -515,10 +532,14 @@ func _get_initial_boat_pos() -> Vector3:
 	return Vector3(float(bo[0]), float(bo[1]), float(bo[2]))
 
 
-func _update_water_boat_pos() -> void:
+func _update_water_boat_pos(force: bool = false) -> void:
 	if water_mats.is_empty():
 		return
 	var bp := _get_initial_boat_pos()
+	var xz := Vector2(bp.x, bp.z)
+	if not force and xz.distance_squared_to(_last_boat_xz) < 1e-6:
+		return
+	_last_boat_xz = xz
 	for wm in water_mats:
 		wm.set_shader_parameter("boat_pos", bp)
 
@@ -1502,23 +1523,35 @@ func _sync_hud() -> void:
 		"world_map_open": world_map_open,
 		"active_zone_idx": active_zone_idx,
 	})
-	last_synced_state_sig = _state_sig()
-	_apply_safe_area()
+	_sig_prompt = interact_prompt
+	_sig_kind = interact_kind
+	_sig_preset = current_preset_name
+	_sig_flags = int(is_crouching) | (int(is_seated) << 1) | (int(in_boat) << 2) | (int(world_map_open) << 3)
+	_sig_zone = active_zone_idx
+	last_synced_state_sig = ""
 
 
-func _state_sig() -> String:
-	return "%s|%s|%s|%d|%d|%d|%d|%d" % [
-		interact_prompt, interact_kind, current_preset_name,
-		int(is_crouching), int(is_seated), int(in_boat),
-		int(world_map_open), active_zone_idx,
-	]
+func _is_state_dirty() -> bool:
+	var flags := int(is_crouching) | (int(is_seated) << 1) | (int(in_boat) << 2) | (int(world_map_open) << 3)
+	return (
+		interact_prompt != _sig_prompt
+		or interact_kind != _sig_kind
+		or current_preset_name != _sig_preset
+		or flags != _sig_flags
+		or active_zone_idx != _sig_zone
+	)
+
+
+func _rebuild_doors_state_cache() -> void:
+	_doors_state_cache.clear()
+	for d in doors:
+		_doors_state_cache.append({"pos": d["pos_xz"], "open": bool(d["is_open"])})
 
 
 func _get_doors_state() -> Array:
-	var out: Array = []
-	for d in doors:
-		out.append({"pos": d["pos_xz"], "open": bool(d["is_open"])})
-	return out
+	if _doors_state_cache.size() != doors.size():
+		_rebuild_doors_state_cache()
+	return _doors_state_cache
 
 
 func _update_minimap_ui() -> void:
@@ -1673,6 +1706,7 @@ func hud_toggle_theme() -> void:
 func hud_toggle_touch() -> void:
 	show_touch_controls = not show_touch_controls
 	_sync_hud()
+	_apply_safe_area()
 
 
 func hud_toggle_fullscreen() -> void:
@@ -1822,6 +1856,7 @@ func hud_fast_travel(zone_idx: int) -> void:
 
 func hud_request_sync() -> void:
 	_sync_hud()
+	_apply_safe_area()
 
 
 func _toggle_door(door_idx: int) -> void:
@@ -1864,6 +1899,7 @@ func _toggle_door(door_idx: int) -> void:
 	tw.tween_callback(_on_door_swing_finished.bind(door_idx))
 	d["tween"] = tw
 	doors[door_idx] = d
+	_rebuild_doors_state_cache()
 	_play_sfx("door_open" if opening else "door_close", 0.85)
 	hud_haptic()
 	_update_interact_focus()
@@ -2114,9 +2150,11 @@ func _update_interact_focus() -> void:
 	if view_mode == ViewMode.FIRST_PERSON:
 		var origin := camera.global_position
 		var fwd := -camera.global_transform.basis.z
-		var q := PhysicsRayQueryParameters3D.create(origin, origin + fwd * 3.5)
-		q.collision_mask = 8
-		var hit := space.intersect_ray(q)
+		_ray_query.from = origin
+		_ray_query.to = origin + fwd * 3.5
+		_ray_query.collision_mask = 8
+		_ray_query.exclude = []
+		var hit := space.intersect_ray(_ray_query)
 		if not hit.is_empty():
 			var col_obj := hit["collider"] as Object
 			if col_obj and col_obj.has_meta("interact_idx"):
@@ -2124,9 +2162,11 @@ func _update_interact_focus() -> void:
 	else:
 		var pivot := player.global_position + Vector3(0.0, 1.35, 0.0)
 		var fwd := Vector3(-sin(cam_yaw), 0.0, -cos(cam_yaw))
-		var q := PhysicsRayQueryParameters3D.create(pivot, pivot + fwd * 3.8)
-		q.collision_mask = 8
-		var hit := space.intersect_ray(q)
+		_ray_query.from = pivot
+		_ray_query.to = pivot + fwd * 3.8
+		_ray_query.collision_mask = 8
+		_ray_query.exclude = []
+		var hit := space.intersect_ray(_ray_query)
 		if not hit.is_empty():
 			var col_obj := hit["collider"] as Object
 			if col_obj and col_obj.has_meta("interact_idx"):
@@ -2634,8 +2674,11 @@ func _sync_reflection_camera(force_update: bool = false) -> void:
 	if _should_skip_reflection():
 		_refl_dirty = true
 		return
-	_update_reflection_vp_size()
-	refl_frame_counter += 1
+	var interval := maxi(1, profile.refl_interval if profile else 3)
+	if not force_update:
+		_refl_skip_counter += 1
+		if _refl_skip_counter < interval and not _refl_dirty:
+			return
 	var cp := camera.global_position
 	var fwd := -camera.global_transform.basis.z
 	var r_pos := Vector3(cp.x, 2.0 * water_y - cp.y, cp.z)
@@ -2643,11 +2686,12 @@ func _sync_reflection_camera(force_update: bool = false) -> void:
 	refl_cam.fov = camera.fov
 	refl_cam.global_position = r_pos
 	refl_cam.look_at(r_pos + r_fwd * 10.0, Vector3.UP)
-	refl_cam.reset_physics_interpolation()
 	var moved := refl_cam.global_transform.origin.distance_squared_to(last_refl_xf.origin) > 0.04 \
 		or refl_cam.global_transform.basis.z.dot(last_refl_xf.basis.z) < 0.996
 	if force_update or _refl_dirty or moved:
 		_refl_dirty = false
+		_refl_skip_counter = 0
+		refl_frame_counter += 1
 		last_refl_xf = refl_cam.global_transform
 		refl_vp.render_target_update_mode = SubViewport.UPDATE_ONCE
 
@@ -2919,17 +2963,20 @@ func _physics_process(delta: float) -> void:
 	_update_active_zone()
 	if view_mode != ViewMode.TOUR and active_zone_idx != prev_zone_idx:
 		_sync_zone_caption()
-	if _state_sig() != last_synced_state_sig:
+	if _is_state_dirty():
 		_sync_hud()
 	_update_minimap_ui()
 	_sync_reflection_camera()
 
 	if stats_visible and active_hud:
-		var fps := Engine.get_frames_per_second()
-		var tris := int(Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME))
-		var draws := int(Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME))
-		var vram := Performance.get_monitor(Performance.RENDER_VIDEO_MEM_USED) / (1024.0 * 1024.0)
-		active_hud.set_stats_text("FPS: %d | Tris: %d | Draws: %d | VRAM: %.1f MB | %s | %.0f%%" % [fps, tris, draws, vram, "Cao" if high_quality else "Nhẹ", render_scale * 100.0])
+		_stats_accum += delta
+		if _stats_accum >= 0.25:
+			_stats_accum = 0.0
+			var fps := Engine.get_frames_per_second()
+			var tris := int(Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME))
+			var draws := int(Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME))
+			var vram := Performance.get_monitor(Performance.RENDER_VIDEO_MEM_USED) / (1024.0 * 1024.0)
+			active_hud.set_stats_text("FPS: %d | Tris: %d | Draws: %d | VRAM: %.1f MB | %s | %.0f%%" % [fps, tris, draws, vram, "Cao" if high_quality else "Nhẹ", render_scale * 100.0])
 
 
 func _update_tour_camera(delta: float) -> void:
@@ -3158,13 +3205,13 @@ func _update_player_movement(delta: float) -> void:
 		player.move_and_slide()
 		var out_vel := player.velocity / v_scale
 		# Collect genuine vertical/steep wall normals (ignore walkable slopes n.y > 0.62 and ceilings n.y < -0.5)
-		var wall_normals: Array[Vector3] = []
+		_wall_normals_buf.clear()
 		if player.is_on_wall():
 			var wn := player.get_wall_normal()
 			if wn.y >= -0.5 and wn.y <= 0.62:
 				var wn_h := Vector3(wn.x, 0.0, wn.z)
 				if wn_h.length_squared() > 1e-6:
-					wall_normals.append(wn_h.normalized())
+					_wall_normals_buf.append(wn_h.normalized())
 		for ci in range(player.get_slide_collision_count()):
 			var sc := player.get_slide_collision(ci)
 			if sc == null:
@@ -3173,13 +3220,13 @@ func _update_player_movement(delta: float) -> void:
 			if n.y >= -0.5 and n.y <= 0.62:
 				var nh := Vector3(n.x, 0.0, n.z)
 				if nh.length_squared() > 1e-6:
-					wall_normals.append(nh.normalized())
-		if not wall_normals.is_empty():
+					_wall_normals_buf.append(nh.normalized())
+		if not _wall_normals_buf.is_empty():
 			hit_wall = true
 			# Project pre-slide input velocity (NOT bounced depenetration output!) onto wall tangents
 			var proj_h := step_in_h
 			for _pass in range(2):
-				for nh in wall_normals:
+				for nh in _wall_normals_buf:
 					var vn := proj_h.dot(nh)
 					if vn < 0.0:
 						proj_h -= nh * vn
@@ -3245,20 +3292,14 @@ func _sweep_camera_pos(pivot: Vector3, desired: Vector3, min_dist: float = 0.12)
 	if dist < 0.001 or not is_inside_tree() or cam_sweep_sphere == null:
 		return desired
 	var dir_n := motion / dist
-	if spring_arm:
-		spring_arm.spring_length = dist
-		spring_arm.global_position = pivot
-		if absf(dir_n.dot(Vector3.UP)) < 0.99:
-			spring_arm.look_at(pivot - dir_n, Vector3.UP)
-	var sq := PhysicsShapeQueryParameters3D.new()
-	sq.shape = cam_sweep_sphere
-	sq.collision_mask = 1  # solid architecture/doors/railings only, never invisible layer-8 triggers
-	sq.margin = CAM_SPHERE_MARGIN
-	sq.transform = Transform3D(Basis.IDENTITY, pivot)
-	sq.motion = motion
+	_shape_query.shape = cam_sweep_sphere
+	_shape_query.collision_mask = 1  # solid architecture/doors/railings only, never invisible layer-8 triggers
+	_shape_query.margin = CAM_SPHERE_MARGIN
+	_shape_query.transform = Transform3D(Basis.IDENTITY, pivot)
+	_shape_query.motion = motion
 	if player:
-		sq.exclude = [player.get_rid()]
-	var res := get_world_3d().direct_space_state.cast_motion(sq)
+		_shape_query.exclude = [player.get_rid()]
+	var res := get_world_3d().direct_space_state.cast_motion(_shape_query)
 	if res.size() >= 2:
 		var safe_frac := clampf(float(res[0]), 0.0, 1.0)
 		if safe_frac < 0.999:

@@ -187,9 +187,16 @@ func build(p_host: Node, p_root: Control, p_profile: OsProfile, presets: Array) 
 	(btn_sun["btn"] as Button).pressed.connect(func(): host.hud_toggle_day_night())
 	hh.add_child(btn_sun["btn"])
 
-	btn_menu = _reg(ThemeTokens.make_btn("≡", 16, 10, 1, 14))
-	(btn_menu["btn"] as Button).pressed.connect(func(): toggle_panel())
-	hh.add_child(btn_menu["btn"])
+	btn_menu = _reg(ThemeTokens.make_btn("", 11, 7, 4, 14))
+	btn_menu["tint_icon"] = true
+	var menu_b: Button = btn_menu["btn"]
+	menu_b.icon = ThemeTokens.get_ui_icon("settings")
+	menu_b.expand_icon = true
+	menu_b.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	menu_b.custom_minimum_size = Vector2(30, 26)
+	menu_b.tooltip_text = "Cài đặt [F2]"
+	menu_b.pressed.connect(func(): toggle_panel())
+	hh.add_child(menu_b)
 
 	btn_hide = _reg(ThemeTokens.make_btn("H", 11, 8, 4, 14))
 	(btn_hide["btn"] as Button).pressed.connect(func(): host.hud_toggle_collapse())
@@ -220,11 +227,16 @@ func build(p_host: Node, p_root: Control, p_profile: OsProfile, presets: Array) 
 
 	rv.add_child(_hdiv())
 
-	btn_auto = _reg(ThemeTokens.make_btn("▶", 11, 8, 6, 14))
-	(btn_auto["btn"] as Button).custom_minimum_size = Vector2(36, 30)
-	(btn_auto["btn"] as Button).tooltip_text = "Auto Tour"
-	(btn_auto["btn"] as Button).pressed.connect(func(): host.hud_toggle_auto_tour())
-	rv.add_child(btn_auto["btn"])
+	btn_auto = _reg(ThemeTokens.make_btn("", 11, 8, 6, 14))
+	btn_auto["tint_icon"] = true
+	var auto_b: Button = btn_auto["btn"]
+	auto_b.icon = ThemeTokens.get_ui_icon("play")
+	auto_b.expand_icon = true
+	auto_b.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	auto_b.custom_minimum_size = Vector2(36, 30)
+	auto_b.tooltip_text = "Auto Tour"
+	auto_b.pressed.connect(func(): host.hud_toggle_auto_tour())
+	rv.add_child(auto_b)
 
 	# 3) Top-right Adwaita Preferences Popover
 	pop_box = ThemeTokens.make_box(Color.WHITE, Color.GRAY, 16, 1, 14, 12, 8)
@@ -900,14 +912,21 @@ func _rebuild_zone_buttons() -> void:
 
 func _style_zone_buttons(p: Dictionary) -> void:
 	var act_txt: Color = p["btn_active_text"]
+	var theme_key: Color = p["text"]
 	for ze in zone_entries:
 		var is_act := (int(ze["idx"]) == active_zone_idx)
+		if ze.has("_s_act") and bool(ze["_s_act"]) == is_act and (ze["_s_fg"] as Color) == theme_key:
+			continue
+		ze["_s_act"] = is_act
+		ze["_s_fg"] = theme_key
 		var sn: StyleBoxFlat = ze["n"]
 		var sh: StyleBoxFlat = ze["h"]
 		var bb: StyleBoxFlat = ze["badge_box"]
 		var bl: Label = ze["badge_lbl"]
 		var nl: Label = ze["name_lbl"]
 		var dl: Label = ze["dist_lbl"]
+		if not nl.has_theme_color_override("font_color"):
+			nl.add_theme_color_override("font_color", Color.WHITE)
 		if is_act:
 			sn.bg_color = p["btn_active"]
 			sn.border_color = p["btn_active"]
@@ -915,7 +934,7 @@ func _style_zone_buttons(p: Dictionary) -> void:
 			sh.border_color = p["btn_active"]
 			bb.bg_color = Color(act_txt.r, act_txt.g, act_txt.b, 0.22)
 			bl.add_theme_color_override("font_color", act_txt)
-			nl.add_theme_color_override("font_color", act_txt)
+			nl.self_modulate = act_txt
 			dl.add_theme_color_override("font_color", Color(act_txt.r, act_txt.g, act_txt.b, 0.88))
 		else:
 			sn.bg_color = p["card_item_bg"]
@@ -924,7 +943,7 @@ func _style_zone_buttons(p: Dictionary) -> void:
 			sh.border_color = p["panel_border"]
 			bb.bg_color = p["keycap_bg"]
 			bl.add_theme_color_override("font_color", p["accent"])
-			nl.add_theme_color_override("font_color", p["text"])
+			nl.self_modulate = p["text"]
 			dl.add_theme_color_override("font_color", p["text_muted"])
 
 
@@ -1171,11 +1190,16 @@ func sync_state(st: Dictionary) -> void:
 	rail_panel.visible = not collapsed
 	status_pill.visible = not collapsed
 	popover.visible = panel_open and not collapsed
-	(btn_hide["btn"] as Button).text = "Mở" if collapsed else "H"
+	var hide_txt := "Mở" if collapsed else "H"
+	if (btn_hide["btn"] as Button).text != hide_txt:
+		(btn_hide["btn"] as Button).text = hide_txt
 
 	var pn := str(st.get("preset_name", ""))
-	status_lbl.text = "%s · WASD · E Tương tác · C Ngồi · V Bản đồ · Tab · 1–6 · N · T · H" % pn
-	ds_badge_lbl.text = profile.display_server
+	var st_txt := "%s · WASD · E Tương tác · C Ngồi · V Bản đồ · Tab · 1–6 · N · T · H" % pn
+	if status_lbl.text != st_txt:
+		status_lbl.text = st_txt
+	if ds_badge_lbl.text != profile.display_server:
+		ds_badge_lbl.text = profile.display_server
 
 	for m in mode_btns:
 		ThemeTokens.style_btn(mode_btns[m], p, int(m) == vm)
@@ -1185,15 +1209,27 @@ func sync_state(st: Dictionary) -> void:
 	var n: float = float(st.get("night", 0.08))
 	if not pop_time_sl.is_dragging():
 		pop_time_sl.set_value_no_signal(n)
-		pop_time_val.text = "%d%%" % int(round(n * 100.0))
-	(btn_sun["btn"] as Button).text = "Đêm" if n > 0.5 else "Sáng"
-	ThemeTokens.style_btn(btn_auto, p, bool(st.get("auto_tour", false)))
-	(btn_auto["btn"] as Button).text = "‖" if bool(st.get("auto_tour", false)) else "▶"
+		var nt_txt := "%d%%" % int(round(n * 100.0))
+		if pop_time_val.text != nt_txt:
+			pop_time_val.text = nt_txt
+	var sun_txt := "Đêm" if n > 0.5 else "Sáng"
+	if (btn_sun["btn"] as Button).text != sun_txt:
+		(btn_sun["btn"] as Button).text = sun_txt
+	var auto_on := bool(st.get("auto_tour", false))
+	ThemeTokens.style_btn(btn_auto, p, auto_on)
+	var auto_icon := ThemeTokens.get_ui_icon("pause" if auto_on else "play")
+	if (btn_auto["btn"] as Button).icon != auto_icon:
+		(btn_auto["btn"] as Button).icon = auto_icon
 	ThemeTokens.style_btn(btn_menu, p, panel_open)
 	ThemeTokens.style_btn(btn_map_pill, p, world_map_open)
-	ThemeTokens.style_btn(btn_gfx, p, bool(st.get("high_quality", true)))
-	(btn_gfx["btn"] as Button).text = "Đồ họa: Cao" if bool(st.get("high_quality", true)) else "Đồ họa: Nhẹ"
-	(btn_audio["btn"] as Button).text = "Âm: Tắt" if bool(st.get("audio_muted", false)) else "Âm: Bật"
+	var hq := bool(st.get("high_quality", true))
+	ThemeTokens.style_btn(btn_gfx, p, hq)
+	var gfx_txt := "Đồ họa: Cao" if hq else "Đồ họa: Nhẹ"
+	if (btn_gfx["btn"] as Button).text != gfx_txt:
+		(btn_gfx["btn"] as Button).text = gfx_txt
+	var aud_txt := "Âm: Tắt" if bool(st.get("audio_muted", false)) else "Âm: Bật"
+	if (btn_audio["btn"] as Button).text != aud_txt:
+		(btn_audio["btn"] as Button).text = aud_txt
 	if not pop_vol_sl.is_dragging():
 		pop_vol_sl.set_value_no_signal(float(st.get("volume", 0.75)))
 	if not pop_sens_sl.is_dragging():
@@ -1213,7 +1249,9 @@ func sync_state(st: Dictionary) -> void:
 	joystick.visible = touch_vis
 	(btn_jump["btn"] as Button).visible = touch_vis
 	(btn_sprint["btn"] as Button).visible = touch_vis
-	(btn_sprint["btn"] as Button).text = "Chạy: Bật" if bool(st.get("touch_sprint", false)) else "Chạy"
+	var sp_txt := "Chạy: Bật" if bool(st.get("touch_sprint", false)) else "Chạy"
+	if (btn_sprint["btn"] as Button).text != sp_txt:
+		(btn_sprint["btn"] as Button).text = sp_txt
 	ThemeTokens.style_btn(btn_sprint, p, bool(st.get("touch_sprint", false)))
 	if minimap_card:
 		var mm_rx := -108 if touch_vis else -14
@@ -1231,8 +1269,12 @@ func sync_state(st: Dictionary) -> void:
 	_last_prompt_text = eff_prompt
 	if not eff_prompt.is_empty():
 		var parts := _split_prompt(eff_prompt)
-		interact_key_lbl.text = str(parts["key"])
-		interact_lbl.text = str(parts["text"])
+		var pk := str(parts["key"])
+		var pt := str(parts["text"])
+		if interact_key_lbl.text != pk:
+			interact_key_lbl.text = pk
+		if interact_lbl.text != pt:
+			interact_lbl.text = pt
 
 	var chips: PackedStringArray = []
 	if is_crouching:
@@ -1242,7 +1284,8 @@ func sync_state(st: Dictionary) -> void:
 	elif is_seated:
 		chips.append("Đang ngồi nghỉ")
 	_last_state_text = " · ".join(chips)
-	state_chip_lbl.text = _last_state_text
+	if state_chip_lbl.text != _last_state_text:
+		state_chip_lbl.text = _last_state_text
 
 	_update_crosshair_style(p)
 	_refresh_overlay_visibility()

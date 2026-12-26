@@ -57,7 +57,7 @@ func update_state(p_pos: Vector3, p_yaw: float, p_boat: Vector3, p_doors: Array,
 	player_pos = p_pos
 	player_yaw = p_yaw
 	boat_pos = p_boat
-	doors_state = p_doors
+	doors_state = p_doors.duplicate(true)
 	hud_theme = p_theme
 	queue_redraw()
 

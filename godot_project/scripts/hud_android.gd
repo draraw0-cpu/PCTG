@@ -299,17 +299,24 @@ func _style_entry(e: Dictionary, p: Dictionary, is_active: bool) -> void:
 		ic = custom_col
 	elif bool(e.get("accent_icon", false)) and not is_active:
 		ic = p["accent"]
+	var sh_col: Color = p["shadow"]
+	if e.has("_s_ic") and (e["_s_ic"] as Color) == ic and (e["_s_sh"] as Color) == sh_col:
+		return
+	e["_s_ic"] = ic
+	e["_s_sh"] = sh_col
 	for ck in ["icon_normal_color", "icon_hover_color", "icon_pressed_color", "icon_focus_color"]:
 		b.add_theme_color_override(ck, ic)
 	if bool(e.get("floating", false)):
 		for k in ["n", "h"]:
-			(e[k] as StyleBoxFlat).shadow_color = p["shadow"]
+			(e[k] as StyleBoxFlat).shadow_color = sh_col
 
 
 func _tint_sun_btn(p: Dictionary, night_val: float) -> void:
 	var is_night := night_val > 0.5
 	var b: Button = btn_sun["btn"]
-	b.icon = _load_icon("sun" if is_night else "moon")
+	var target_ic := _load_icon("sun" if is_night else "moon")
+	if b.icon != target_ic:
+		b.icon = target_ic
 	btn_sun["custom_icon_color"] = p["sun"] if is_night else p["night"]
 	_style_entry(btn_sun, p, false)
 
@@ -463,23 +470,30 @@ func _tint_interact_visuals(p: Dictionary) -> void:
 
 func _tint_zone_btns(p: Dictionary) -> void:
 	var ac: Color = p["accent"]
+	var theme_key: Color = p["text"]
 	for i in range(zone_btns.size()):
 		var ze: Dictionary = zone_btns[i]
 		var is_active := (i == _active_zone_idx)
 		_style_entry(ze, p, is_active)
+		if ze.has("_z_act") and bool(ze["_z_act"]) == is_active and (ze["_z_fg"] as Color) == theme_key:
+			continue
+		ze["_z_act"] = is_active
+		ze["_z_fg"] = theme_key
 		var badge_box: StyleBoxFlat = ze["badge_box"]
 		var badge_lbl: Label = ze["badge_lbl"]
 		var name_lbl: Label = ze["name_lbl"]
 		var dist_lbl: Label = ze["dist_lbl"]
+		if not name_lbl.has_theme_color_override("font_color"):
+			name_lbl.add_theme_color_override("font_color", Color.WHITE)
 		if is_active:
 			badge_box.bg_color = p["btn_active_text"]
 			badge_lbl.add_theme_color_override("font_color", p["btn_active"])
-			name_lbl.add_theme_color_override("font_color", p["btn_active_text"])
+			name_lbl.self_modulate = p["btn_active_text"]
 			dist_lbl.add_theme_color_override("font_color", p["btn_active_text"])
 		else:
 			badge_box.bg_color = Color(ac.r, ac.g, ac.b, 0.16)
 			badge_lbl.add_theme_color_override("font_color", ac)
-			name_lbl.add_theme_color_override("font_color", p["text"])
+			name_lbl.self_modulate = p["text"]
 			dist_lbl.add_theme_color_override("font_color", p["text_muted"])
 
 
@@ -1879,8 +1893,9 @@ func sync_state(st: Dictionary) -> void:
 	stats_pill.visible = bool(st.get("stats_visible", false)) and not collapsed
 
 	var prompt_txt := _short_mobile_prompt(_interact_prompt_raw, _in_boat, _is_seated)
-	interact_chip_lbl.text = prompt_txt
-	_layout_interact_chip(_last_insets, _last_vs)
+	if interact_chip_lbl.text != prompt_txt:
+		interact_chip_lbl.text = prompt_txt
+		_layout_interact_chip(_last_insets, _last_vs)
 	if crosshair:
 		crosshair.set_state(not prompt_txt.is_empty(), p["accent"])
 
@@ -1893,18 +1908,24 @@ func sync_state(st: Dictionary) -> void:
 	_style_entry(btn_interact, p, true)
 	_tint_interact_visuals(p)
 	_tint_zone_btns(p)
-	(btn_mode_cycle["btn"] as Button).text = "1P" if vm == 0 else "3P"
+	var m_txt := "1P" if vm == 0 else "3P"
+	if (btn_mode_cycle["btn"] as Button).text != m_txt:
+		(btn_mode_cycle["btn"] as Button).text = m_txt
 	_style_entry(btn_mode_cycle, p, false)
 
 	var pname := str(st.get("preset_name", ""))
-	scene_lbl.text = pname if not pname.is_empty() else "Cổ trấn Huy Châu"
-	_layout_scene_pill(_last_insets, _last_vs)
+	var sc_txt := pname if not pname.is_empty() else "Cổ trấn Huy Châu"
+	if scene_lbl.text != sc_txt:
+		scene_lbl.text = sc_txt
+		_layout_scene_pill(_last_insets, _last_vs)
 
 	var n: float = float(st.get("night", 0.08))
 	if not sheet_time_sl.is_dragging():
 		_last_night = n
 		sheet_time_sl.set_value_no_signal(n)
-		sheet_time_val.text = "%d%%" % int(round(n * 100.0))
+		var nv_txt := "%d%%" % int(round(n * 100.0))
+		if sheet_time_val.text != nv_txt:
+			sheet_time_val.text = nv_txt
 	_tint_sun_btn(p, _last_night)
 
 	for m in tour_mode_btns:
@@ -1918,18 +1939,28 @@ func sync_state(st: Dictionary) -> void:
 
 	var hq := bool(st.get("high_quality", true))
 	_style_entry(btn_gfx, p, hq)
-	(btn_gfx["btn"] as Button).text = "Cao" if hq else "Nhẹ"
+	var gfx_txt := "Cao" if hq else "Nhẹ"
+	if (btn_gfx["btn"] as Button).text != gfx_txt:
+		(btn_gfx["btn"] as Button).text = gfx_txt
 
 	var muted := bool(st.get("audio_muted", false))
-	(btn_audio["btn"] as Button).icon = _load_icon("volume_off" if muted else "volume_on")
-	(btn_audio["btn"] as Button).text = "Tắt" if muted else "Bật"
+	var aud_ic := _load_icon("volume_off" if muted else "volume_on")
+	if (btn_audio["btn"] as Button).icon != aud_ic:
+		(btn_audio["btn"] as Button).icon = aud_ic
+	var aud_txt := "Tắt" if muted else "Bật"
+	if (btn_audio["btn"] as Button).text != aud_txt:
+		(btn_audio["btn"] as Button).text = aud_txt
 	_style_entry(btn_audio, p, not muted)
 
 	var auto_on := bool(st.get("auto_tour", false))
 	if auto_icon_rect:
-		auto_icon_rect.texture = _load_icon("pause" if auto_on else "play")
+		var ai := _load_icon("pause" if auto_on else "play")
+		if auto_icon_rect.texture != ai:
+			auto_icon_rect.texture = ai
 	if auto_lbl:
-		auto_lbl.text = "Dừng Tour" if auto_on else "Auto Tour"
+		var al_txt := "Dừng Tour" if auto_on else "Auto Tour"
+		if auto_lbl.text != al_txt:
+			auto_lbl.text = al_txt
 	_style_entry(btn_auto, p, auto_on)
 	_tint_auto_visuals(p, auto_on)
 
