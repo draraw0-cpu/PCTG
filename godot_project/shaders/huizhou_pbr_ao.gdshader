@@ -11,6 +11,7 @@ uniform float base_rough : hint_range(0.05, 1.0) = 0.75;
 uniform float night_factor : hint_range(0.0, 1.0) = 0.0;
 uniform float is_roof : hint_range(0.0, 1.0) = 0.0;
 uniform float is_paving : hint_range(0.0, 1.0) = 0.0;
+uniform vec3 albedo_tint = vec3(1.0, 1.0, 1.0);
 uniform vec3 eave_glow_color : source_color = vec3(1.0, 0.56, 0.14);
 
 varying vec3 v_world;
@@ -36,8 +37,8 @@ void fragment() {
 	}
 
 	float wet_amt = max(wet_line, puddle * 0.65);
-	alb *= mix(1.0, 0.52, wet_line) * mix(1.0, 0.78, puddle);
-	ALBEDO = alb * v_ao * mix(1.0, arm.r, has_arm);
+	alb *= albedo_tint * mix(1.0, 0.52, wet_line) * mix(1.0, 0.78, puddle);
+	ALBEDO = clamp(alb * v_ao * mix(1.0, arm.r, has_arm), vec3(0.0), vec3(1.0));
 	if (has_normal > 0.5) {
 		NORMAL_MAP = texture(normal_tex, UV).rgb;
 		NORMAL_MAP_DEPTH = normal_scale * mix(1.0, 0.35, puddle);

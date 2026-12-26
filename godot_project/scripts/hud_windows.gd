@@ -1,7 +1,7 @@
 class_name HudWindows
 extends RefCounted
 
-## Windows 11 Fluent / Mica-inspired Desktop HUD (v3.0):
+## Windows 11 Fluent / Mica-inspired Desktop HUD (v4.1):
 ## - Minimal top-left Brand Chip (custom emblem + scene name + WIN badge)
 ## - Top-right utility pills (FPS, F11, Hide)
 ## - Bottom-left framed Minimap Card + "Bản đồ [V]" pill
@@ -60,10 +60,10 @@ var insp_vbox: VBoxContainer
 var insp_header: Label
 var insp_labels: Array[Label] = []
 var insp_dividers: Array[ColorRect] = []
-var insp_time_sl: HSlider
+var insp_time_sl: TouchSlider
 var insp_time_val: Label
-var insp_vol_sl: HSlider
-var insp_sens_sl: HSlider
+var insp_vol_sl: TouchSlider
+var insp_sens_sl: TouchSlider
 var insp_sens_val: Label
 
 var minimap_card: PanelContainer
@@ -176,7 +176,7 @@ func build(p_host: Node, p_root: Control, p_profile: OsProfile, presets: Array) 
 	title_row.add_child(badge_pc)
 
 	brand_sub = Label.new()
-	brand_sub.text = "v4.0 · Fluent Desktop"
+	brand_sub.text = "v4.1 · Fluent Desktop"
 	brand_sub.add_theme_font_size_override("font_size", 10)
 	bv.add_child(brand_sub)
 
@@ -323,9 +323,27 @@ func build(p_host: Node, p_root: Control, p_profile: OsProfile, presets: Array) 
 	insp_time_val = Label.new(); insp_time_val.add_theme_font_size_override("font_size", 10); trow.add_child(insp_time_val)
 	iv.add_child(trow)
 
-	insp_time_sl = HSlider.new()
+	insp_time_sl = TouchSlider.new()
 	insp_time_sl.min_value = 0.0; insp_time_sl.max_value = 1.0; insp_time_sl.step = 0.01
-	insp_time_sl.value_changed.connect(func(v: float): host.hud_set_night(v))
+	insp_time_sl.track_height = 6.0; insp_time_sl.knob_radius = 8.5; insp_time_sl.knob_drag_bonus = 2.0
+	insp_time_sl.custom_minimum_size = Vector2(0, 28)
+	insp_time_sl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	insp_time_sl.value_changed.connect(func(v: float):
+		if insp_time_val:
+			insp_time_val.text = "%d%%" % int(round(v * 100.0))
+		if host.has_method("hud_set_night_drag"):
+			host.hud_set_night_drag(v)
+		else:
+			host.hud_set_night(v)
+	)
+	insp_time_sl.drag_ended.connect(func(v: float):
+		if insp_time_val:
+			insp_time_val.text = "%d%%" % int(round(v * 100.0))
+		if host.has_method("hud_set_night_commit"):
+			host.hud_set_night_commit(v)
+		else:
+			host.hud_set_night(v)
+	)
 	iv.add_child(insp_time_sl)
 
 	var tchips := HBoxContainer.new()
@@ -382,8 +400,10 @@ func build(p_host: Node, p_root: Control, p_profile: OsProfile, presets: Array) 
 	btn_audio = _reg(ThemeTokens.make_btn("Âm: Bật", 10, 8, 4, 7))
 	(btn_audio["btn"] as Button).pressed.connect(func(): host.hud_toggle_audio())
 	arow.add_child(btn_audio["btn"])
-	insp_vol_sl = HSlider.new()
+	insp_vol_sl = TouchSlider.new()
 	insp_vol_sl.min_value = 0.0; insp_vol_sl.max_value = 1.0; insp_vol_sl.step = 0.05; insp_vol_sl.value = 0.75
+	insp_vol_sl.track_height = 5.0; insp_vol_sl.knob_radius = 7.5; insp_vol_sl.knob_drag_bonus = 2.0
+	insp_vol_sl.custom_minimum_size = Vector2(0, 28)
 	insp_vol_sl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	insp_vol_sl.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	insp_vol_sl.value_changed.connect(func(v: float): host.hud_set_volume(v))
@@ -401,9 +421,16 @@ func build(p_host: Node, p_root: Control, p_profile: OsProfile, presets: Array) 
 	var ssp := Control.new(); ssp.size_flags_horizontal = Control.SIZE_EXPAND_FILL; srow.add_child(ssp)
 	insp_sens_val = Label.new(); insp_sens_val.add_theme_font_size_override("font_size", 10); srow.add_child(insp_sens_val)
 	iv.add_child(srow)
-	insp_sens_sl = HSlider.new()
+	insp_sens_sl = TouchSlider.new()
 	insp_sens_sl.min_value = 0.002; insp_sens_sl.max_value = 0.010; insp_sens_sl.step = 0.0004
-	insp_sens_sl.value_changed.connect(func(v: float): host.hud_set_mouse_sens(v))
+	insp_sens_sl.track_height = 5.0; insp_sens_sl.knob_radius = 7.5; insp_sens_sl.knob_drag_bonus = 2.0
+	insp_sens_sl.custom_minimum_size = Vector2(0, 28)
+	insp_sens_sl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	insp_sens_sl.value_changed.connect(func(v: float):
+		if insp_sens_val:
+			insp_sens_val.text = "%.1fx" % (v / 0.0044)
+		host.hud_set_mouse_sens(v)
+	)
 	iv.add_child(insp_sens_sl)
 
 	btn_touch = _reg(ThemeTokens.make_btn("Bật nút cảm ứng", 10, 8, 4, 7))
@@ -1121,7 +1148,7 @@ func apply_theme(theme_id: int) -> void:
 	for d in insp_dividers:
 		d.color = p["hairline"]
 	for sl in [insp_time_sl, insp_vol_sl, insp_sens_sl]:
-		ThemeTokens.style_slider(sl, p)
+		ThemeTokens.style_touch_slider(sl, p)
 	for sc in [insp_scroll, map_zones_scroll, reader_scroll]:
 		ThemeTokens.style_vscrollbar(sc, p)
 	_update_crosshair_style(p)
@@ -1219,7 +1246,7 @@ func sync_state(st: Dictionary) -> void:
 	caption_pill.visible = (not collapsed) and (not str(st.get("caption", "")).is_empty())
 	caption_lbl.text = str(st.get("caption", ""))
 	var pname := str(st.get("preset_name", ""))
-	brand_sub.text = pname if not pname.is_empty() else "v4.0 · Fluent Desktop"
+	brand_sub.text = pname if not pname.is_empty() else "v4.1 · Fluent Desktop"
 
 	var touch_vis := show_touch and (vm != 2) and not collapsed and (not world_map_open) and (not reader_open)
 	_last_touch_vis = touch_vis
@@ -1239,8 +1266,9 @@ func sync_state(st: Dictionary) -> void:
 		ThemeTokens.style_btn(preset_btns[i], p, i == int(st.get("preset_idx", -1)))
 
 	var n: float = float(st.get("night", 0.08))
-	insp_time_sl.set_value_no_signal(n)
-	insp_time_val.text = "%d%%" % int(round(n * 100.0))
+	if not insp_time_sl.is_dragging():
+		insp_time_sl.set_value_no_signal(n)
+		insp_time_val.text = "%d%%" % int(round(n * 100.0))
 	(btn_sun["btn"] as Button).text = "Đêm → Sáng" if n > 0.5 else "Sáng → Đêm"
 	ThemeTokens.style_btn(btn_auto, p, bool(st.get("auto_tour", false)))
 	(btn_auto["btn"] as Button).text = "Dừng" if bool(st.get("auto_tour", false)) else "Auto"
@@ -1251,9 +1279,12 @@ func sync_state(st: Dictionary) -> void:
 	ThemeTokens.style_btn(btn_vsync, p, bool(st.get("vsync", true)))
 	(btn_vsync["btn"] as Button).text = "VSync: Bật" if bool(st.get("vsync", true)) else "VSync: Tắt"
 	(btn_audio["btn"] as Button).text = "Âm: Tắt" if bool(st.get("audio_muted", false)) else "Âm: Bật"
-	insp_vol_sl.set_value_no_signal(float(st.get("volume", 0.75)))
-	insp_sens_sl.set_value_no_signal(float(st.get("mouse_sens", 0.0044)))
-	insp_sens_val.text = "%.1fx" % (float(st.get("mouse_sens", 0.0044)) / 0.0044)
+	if not insp_vol_sl.is_dragging():
+		insp_vol_sl.set_value_no_signal(float(st.get("volume", 0.75)))
+	if not insp_sens_sl.is_dragging():
+		var ms: float = float(st.get("mouse_sens", 0.0044))
+		insp_sens_sl.set_value_no_signal(ms)
+		insp_sens_val.text = "%.1fx" % (ms / 0.0044)
 	ThemeTokens.style_btn(btn_touch, p, show_touch)
 	(btn_touch["btn"] as Button).text = "Ẩn nút cảm ứng" if show_touch else "Bật nút cảm ứng"
 	ThemeTokens.style_btn(btn_fps_tog, p, bool(st.get("stats_visible", false)))

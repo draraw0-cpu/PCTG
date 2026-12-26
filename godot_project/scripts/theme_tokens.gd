@@ -181,6 +181,12 @@ static func style_slider(sl: HSlider, p: Dictionary) -> void:
 	sl.add_theme_icon_override("grabber_highlight", d)
 
 
+static func style_touch_slider(sl: TouchSlider, p: Dictionary) -> void:
+	if sl == null:
+		return
+	sl.apply_colors(p["track"], p["fill"], p["knob"], p["knob_edge"], p["accent"])
+
+
 static func style_scrollbar(sc: ScrollContainer, p: Dictionary) -> void:
 	if sc == null:
 		return

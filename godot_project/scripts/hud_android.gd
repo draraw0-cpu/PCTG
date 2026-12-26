@@ -1,7 +1,7 @@
 class_name HudAndroid
 extends RefCounted
 
-## Flagship Android Mobile-Game HUD v3.0 (true physical dp layout: 1 unit = 1 dp)
+## Flagship Android Mobile-Game HUD v4.1 (true physical dp layout: 1 unit = 1 dp)
 ## - Zero Unicode emoji/glyph hacks: unified 96x96 vector icons from res://assets/icons/ui/
 ## - Landscape (~890-916 x 400-412 dp): floating brand pill + compact 88dp Minimap +
 ##   4x 44dp circular top-right buttons, 132dp dynamic joystick, ergonomic Jump (72dp) /
@@ -127,7 +127,7 @@ var preset_hrow: HBoxContainer
 var sheet_title: Label
 var sheet_labels: Array[Label] = []
 var sheet_divs: Array[ColorRect] = []
-var sheet_time_sl: HSlider
+var sheet_time_sl: TouchSlider
 var sheet_time_val: Label
 
 # World Map Fast Travel overlay
@@ -1027,19 +1027,39 @@ func build(p_host: Node, p_root: Control, p_profile: OsProfile, presets: Array) 
 	sheet_right_col.add_child(sheet_right_lbl)
 
 	var lrow := HBoxContainer.new()
+	lrow.custom_minimum_size = Vector2(0, 44)
 	lrow.add_theme_constant_override("separation", 6)
 	lrow.alignment = BoxContainer.ALIGNMENT_CENTER
 	lrow.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	lrow.add_child(_lbl("Hoàng hôn", 11))
-	sheet_time_sl = HSlider.new()
+	sheet_time_sl = TouchSlider.new()
 	sheet_time_sl.min_value = 0.0
 	sheet_time_sl.max_value = 1.0
 	sheet_time_sl.step = 0.01
-	sheet_time_sl.focus_mode = Control.FOCUS_NONE
-	sheet_time_sl.custom_minimum_size = Vector2(0, 32)
+	sheet_time_sl.track_height = 7.0
+	sheet_time_sl.knob_radius = 11.0
+	sheet_time_sl.knob_drag_bonus = 2.5
+	sheet_time_sl.custom_minimum_size = Vector2(100, 44)
 	sheet_time_sl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	sheet_time_sl.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	sheet_time_sl.value_changed.connect(func(v: float): host.hud_set_night(v))
+	sheet_time_sl.value_changed.connect(func(v: float):
+		_last_night = v
+		if sheet_time_val:
+			sheet_time_val.text = "%d%%" % int(round(v * 100.0))
+		if host.has_method("hud_set_night_drag"):
+			host.hud_set_night_drag(v)
+		else:
+			host.hud_set_night(v)
+	)
+	sheet_time_sl.drag_ended.connect(func(v: float):
+		_last_night = v
+		if sheet_time_val:
+			sheet_time_val.text = "%d%%" % int(round(v * 100.0))
+		if host.has_method("hud_set_night_commit"):
+			host.hud_set_night_commit(v)
+		else:
+			host.hud_set_night(v)
+	)
 	lrow.add_child(sheet_time_sl)
 	lrow.add_child(_lbl("Đêm", 11))
 	sheet_time_val = _lbl("8%", 11)
@@ -1628,10 +1648,7 @@ func apply_theme(theme_id: int) -> void:
 	for d in sheet_divs:
 		d.color = p["hairline"]
 
-	ThemeTokens.style_slider(sheet_time_sl, p)
-	var grab := ThemeTokens.dot_tex(p["knob"], p["knob_edge"], 10)
-	sheet_time_sl.add_theme_icon_override("grabber", grab)
-	sheet_time_sl.add_theme_icon_override("grabber_highlight", grab)
+	ThemeTokens.style_touch_slider(sheet_time_sl, p)
 	ThemeTokens.style_hscrollbar(preset_scroll, p)
 	ThemeTokens.style_scrollbar(map_zone_scroll, p)
 	ThemeTokens.style_scrollbar(reader_scroll, p)
@@ -1884,10 +1901,11 @@ func sync_state(st: Dictionary) -> void:
 	_layout_scene_pill(_last_insets, _last_vs)
 
 	var n: float = float(st.get("night", 0.08))
-	_last_night = n
-	sheet_time_sl.set_value_no_signal(n)
-	sheet_time_val.text = "%d%%" % int(round(n * 100.0))
-	_tint_sun_btn(p, n)
+	if not sheet_time_sl.is_dragging():
+		_last_night = n
+		sheet_time_sl.set_value_no_signal(n)
+		sheet_time_val.text = "%d%%" % int(round(n * 100.0))
+	_tint_sun_btn(p, _last_night)
 
 	for m in tour_mode_btns:
 		_style_entry(tour_mode_btns[m], p, int(m) == vm)

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Deterministic boundary, security, and regression tests for PCTG v4.0.
+Deterministic boundary, security, and regression tests for PCTG v4.1.
 Covers:
   1. --verify-shots= path traversal rejection ('..' before simplify_path())
   2. High -> Low -> High -> Low quality tier toggle idempotence
@@ -20,6 +20,11 @@ Covers:
   13. v4.0 2F Courtyard Balcony walkability probe (deck/landing/ramp WalkDeck_wood y~3.05m + fast travel zone 7)
   14. v3.0 Arch bridge elevation walk via physics move_and_slide (peak y > 0.45, not flat y=0)
   15. v3.1 Canal stone steps no-teleport probe (canal_step_0..4, 6 physics frames each)
+  16. v4.1 Real continuous walk-loop probe (bridge_flat, bridge_arch, sprint up court_stairs_ramp
+      onto 2F balcony y>2.95m, through Door_Courtyard, Door_SweetShop, and unbroken Door_Teahouse ->
+      pond_boardwalk -> boat_pier walk; asserts zero jump/snag/penetration/teleport)
+  17. v4.1 TouchSlider raw touch drag probe across android/windows/linux HUDs
+      (sheet_time_sl / insp_time_sl / pop_time_sl) with pointing/emulate_mouse_from_touch=false
 """
 
 from __future__ import annotations
@@ -57,8 +62,20 @@ var _step_idx := 0
 var _step_wait := 0
 var _step_start := Vector3.ZERO
 var _step_top_y := 0.0
+var _step4_y := 0.0
 var _solid_props_checked := 0
 var _sprint_peak_spd := 0.0
+var _walk_routes: Array = []
+var _walk_idx := 0
+var _walk_wp_idx := 0
+var _walk_ticks := 0
+var _walk_stall := 0
+var _walk_prev_pos := Vector3.ZERO
+var _walk_peak_y := -99.0
+var _walk_max_hstep := 0.0
+var _walk_max_dy := 0.0
+var _walk_door_wait := 0
+var _walk_door_done := 0
 var _failures: Array[String] = []
 
 func _check(cond: bool, msg: String) -> void:
@@ -135,11 +152,17 @@ func _physics_process(_delta: float) -> bool:
 		return false
 
 	if _stage == 0:
+		# 0. v4.1 Engine setting invariants
+		_check(bool(ProjectSettings.get_setting("input_devices/pointing/emulate_mouse_from_touch", true)) == false, "pointing/emulate_mouse_from_touch must stay false")
+		_check(bool(ProjectSettings.get_setting("physics/common/physics_interpolation", false)) == true, "physics/common/physics_interpolation must be true in v4.1")
+
 		# 1. --verify-shots=.. rejection
 		var vdir: String = str(_main.get("verify_dir"))
 		_check(vdir == "", "verify_dir must remain empty for '..' arg, got: %s" % vdir)
 
 		# 2. High -> Low -> High -> Low toggle idempotence
+		# Move to canal view (preset 3) because v4.1 rightly gates refl_vp inside Persimmon Courtyard (preset 0).
+		_main.call("apply_preset", 3, true)
 		var h0 := _snapshot_quality()
 		_check(h0["high_quality"] == true and h0["shadow_enabled"] == true, "initial tier must be High")
 		_check(h0["glow_enabled"] == true and h0["fireflies_visible"] == true and h0["petals_visible"] == true, "High effects must be enabled")
@@ -756,18 +779,308 @@ func _physics_process(_delta: float) -> bool:
 			player.global_position = _step_start
 			return false
 
-		if _failures.is_empty():
-			print("REGRESSION_PROBE_OK (sprint_peak=%.2f, bridge_peak_y=%.3f, solid_props=%d, canal_steps=%d, step4_y=%.3f)" % [_sprint_peak_spd, _bridge_peak_y, _solid_props_checked, _step_decks.size(), player.global_position.y])
-		_main.queue_free()
-		_main = null
+		# 16. Prepare v4.1 real continuous walk-loop probe (open courtyard doors too; Teahouse/SweetShop already open)
+		_step4_y = player.global_position.y
+		_check(bool(_main.call("_toggle_door_by_name", "Door_Courtyard_L")), "walk-loop: failed to open Door_Courtyard_L")
+		_check(bool(_main.call("_toggle_door_by_name", "Door_Courtyard_R")), "walk-loop: failed to open Door_Courtyard_R")
+		_main.call("_set_view_mode", 0)
+		_main.set("world_map_open", false)
+		_main.set("reader_open", false)
+		_main.set("is_crouching", false)
+		_main.set("in_boat", false)
+		_main.set("is_seated", false)
+		_main.set("joy_vec", Vector2.ZERO)
+		_main.set("touch_sprint_active", false)
+		player.velocity = Vector3.ZERO
+		player.global_position = Vector3(-3.2, 0.05, 9.55)
+		if _main.has_method("_reset_actor_interpolation"):
+			_main.call("_reset_actor_interpolation", false)
+		_walk_door_wait = 0
+		_walk_door_done = 0
+		_walk_max_hstep = 0.0
+		_walk_max_dy = 0.0
+		_walk_routes = [
+			{"name": "bridge_flat", "start": Vector3(-3.2, 0.05, -4.5), "waypoints": [Vector2(2.8, -4.5)], "sprint": false, "min_final_y": -0.15, "max_final_y": 0.35, "min_peak_y": -0.10, "max_ticks": 300},
+			{"name": "bridge_arch", "start": Vector3(-3.2, 0.05, -15.8), "waypoints": [Vector2(2.8, -15.8)], "sprint": false, "min_final_y": -0.15, "max_final_y": 0.45, "min_peak_y": 0.45, "max_ticks": 300},
+			{"name": "court_stairs_to_2f_balcony", "start": Vector3(-14.9, 0.05, 16.0), "waypoints": [Vector2(-14.9, 10.6), Vector2(-14.9, 7.6)], "sprint": true, "min_final_y": 2.95, "max_final_y": 3.30, "min_peak_y": 2.95, "max_ticks": 320},
+			{"name": "through_Door_Courtyard", "start": Vector3(-3.2, 0.05, 9.55), "waypoints": [Vector2(-6.2, 9.55)], "sprint": false, "min_final_y": -0.10, "max_final_y": 0.30, "min_peak_y": -0.05, "max_ticks": 220},
+			{"name": "through_Door_SweetShop", "start": Vector3(-3.2, 0.05, 3.77), "waypoints": [Vector2(-5.6, 3.77)], "sprint": false, "min_final_y": -0.10, "max_final_y": 0.30, "min_peak_y": -0.05, "max_ticks": 220},
+			{"name": "through_Door_Teahouse_to_boat_pier", "start": Vector3(0.8, 0.05, -18.5), "waypoints": [Vector2(0.8, -26.15), Vector2(-2.8, -26.15), Vector2(-2.8, -28.0)], "sprint": false, "min_final_y": -0.05, "max_final_y": 0.30, "min_peak_y": -0.05, "max_ticks": 520},
+		]
+		_walk_idx = 0
 		_stage = 7
 		return false
 
 	if _stage == 7:
+		_walk_door_wait += 1
+		var dcl := _find_door("Door_Courtyard_L")
+		var dcr := _find_door("Door_Courtyard_R")
+		var tw_cl: Tween = dcl.get("tween", null) as Tween
+		var tw_cr: Tween = dcr.get("tween", null) as Tween
+		var busy := (tw_cl != null and tw_cl.is_valid() and tw_cl.is_running()) or (tw_cr != null and tw_cr.is_valid() and tw_cr.is_running())
+		if not busy:
+			_walk_door_done += 1
+		if _walk_door_done < 3 and _walk_door_wait < 140:
+			return false
+		_check(not busy, "walk-loop: Door_Courtyard open tween did not finish")
+		_start_walk_route(0)
 		_stage = 8
 		return false
-	if _stage >= 8:
+
+	if _stage == 8:
+		var player: CharacterBody3D = _main.get("player")
+		var route: Dictionary = _walk_routes[_walk_idx]
+		var rname := str(route["name"])
+		var wps: Array = route["waypoints"]
+		var target_xz: Vector2 = wps[_walk_wp_idx]
+		var cur_p := player.global_position
+		var to_xz := target_xz - Vector2(cur_p.x, cur_p.z)
+
+		_walk_ticks += 1
+		if _walk_ticks >= 2:
+			var disp := cur_p - _walk_prev_pos
+			var h_step := Vector2(disp.x, disp.z).length()
+			var dy := absf(disp.y)
+			_walk_max_hstep = maxf(_walk_max_hstep, h_step)
+			_walk_max_dy = maxf(_walk_max_dy, dy)
+			_walk_peak_y = maxf(_walk_peak_y, cur_p.y)
+			_check(h_step <= 0.25, "walk-loop '%s' tick %d horizontal jump/teleport: %.3fm (%s -> %s)" % [rname, _walk_ticks, h_step, str(_walk_prev_pos), str(cur_p)])
+			_check(dy <= 0.22, "walk-loop '%s' tick %d vertical jump/drop: %.3fm (%s -> %s)" % [rname, _walk_ticks, dy, str(_walk_prev_pos), str(cur_p)])
+			if h_step < 0.004 and to_xz.length() > 0.30:
+				_walk_stall += 1
+			else:
+				_walk_stall = 0
+			_check(_walk_stall <= 15, "walk-loop '%s' tick %d stalled/snagged for %d ticks at %s toward %s" % [rname, _walk_ticks, _walk_stall, str(cur_p), str(target_xz)])
+			# Penetration check every 3 ticks using slight inset capsule (r=0.36 vs 0.42, bottom +0.14m to clear 37.3 deg stairs)
+			if _walk_ticks % 3 == 0:
+				var qcap := CapsuleShape3D.new()
+				qcap.radius = 0.36
+				qcap.height = 1.54
+				var sq := PhysicsShapeQueryParameters3D.new()
+				sq.shape = qcap
+				sq.collision_mask = 1
+				sq.transform = Transform3D(Basis.IDENTITY, cur_p + Vector3(0.0, 0.91, 0.0))
+				sq.exclude = [player.get_rid()]
+				var phits := root.get_world_3d().direct_space_state.intersect_shape(sq, 1)
+				_check(phits.is_empty(), "walk-loop '%s' tick %d wall/prop penetration at %s" % [rname, _walk_ticks, str(cur_p)])
+
+		_walk_prev_pos = cur_p
+
+		if to_xz.length() <= 0.28:
+			_walk_wp_idx += 1
+			if _walk_wp_idx >= wps.size():
+				_check(cur_p.y >= float(route["min_final_y"]) and cur_p.y <= float(route["max_final_y"]), "walk-loop '%s' final y=%.3f outside [%.2f, %.2f] at %s" % [rname, cur_p.y, float(route["min_final_y"]), float(route["max_final_y"]), str(cur_p)])
+				_check(_walk_peak_y >= float(route["min_peak_y"]), "walk-loop '%s' peak_y=%.3f < %.2f" % [rname, _walk_peak_y, float(route["min_peak_y"])])
+				_walk_idx += 1
+				if _walk_idx >= _walk_routes.size():
+					_main.set("joy_vec", Vector2.ZERO)
+					_main.set("touch_sprint_active", false)
+					if _failures.is_empty():
+						print("REGRESSION_PROBE_OK (sprint_peak=%.2f, bridge_peak_y=%.3f, solid_props=%d, canal_steps=%d, step4_y=%.3f, walk_routes=%d, walk_max_hstep=%.3f, walk_max_dy=%.3f)" % [_sprint_peak_spd, _bridge_peak_y, _solid_props_checked, _step_decks.size(), _step4_y, _walk_routes.size(), _walk_max_hstep, _walk_max_dy])
+					_main.queue_free()
+					_main = null
+					_stage = 9
+					return false
+				_start_walk_route(_walk_idx)
+				return false
+			target_xz = wps[_walk_wp_idx]
+			to_xz = target_xz - Vector2(cur_p.x, cur_p.z)
+
+		if _walk_ticks >= int(route["max_ticks"]):
+			_check(false, "walk-loop '%s' timed out at %s before reaching wp[%d]=%s (ticks=%d)" % [rname, str(cur_p), _walk_wp_idx, str(target_xz), _walk_ticks])
+			_walk_idx += 1
+			if _walk_idx >= _walk_routes.size():
+				_main.set("joy_vec", Vector2.ZERO)
+				_main.set("touch_sprint_active", false)
+				_main.queue_free()
+				_main = null
+				_stage = 9
+				return false
+			_start_walk_route(_walk_idx)
+			return false
+
+		var dir_xz := to_xz.normalized()
+		_main.set("cam_yaw", atan2(-dir_xz.x, -dir_xz.y))
+		_main.set("cam_pitch", 0.0)
+		_main.set("joy_vec", Vector2(0.0, -1.0))
+		_main.set("touch_sprint_active", bool(route["sprint"]))
+		return false
+
+	if _stage == 9:
+		_stage = 10
+		return false
+	if _stage >= 10:
 		quit(0 if _failures.is_empty() else 10)
+		return true
+	return false
+
+func _start_walk_route(idx: int) -> void:
+	var route: Dictionary = _walk_routes[idx]
+	var player: CharacterBody3D = _main.get("player")
+	var start_p: Vector3 = route["start"]
+	var wp0: Vector2 = (route["waypoints"] as Array)[0]
+	var dir_xz := (wp0 - Vector2(start_p.x, start_p.z)).normalized()
+	_main.call("_set_view_mode", 0)
+	_main.set("world_map_open", false)
+	_main.set("reader_open", false)
+	_main.set("is_crouching", false)
+	_main.set("in_boat", false)
+	_main.set("is_seated", false)
+	_main.set("touch_sprint_active", bool(route["sprint"]))
+	_main.set("cam_yaw", atan2(-dir_xz.x, -dir_xz.y))
+	_main.set("cam_pitch", 0.0)
+	_main.set("joy_vec", Vector2(0.0, -1.0))
+	player.velocity = Vector3.ZERO
+	player.global_position = start_p
+	if _main.has_method("_reset_actor_interpolation"):
+		_main.call("_reset_actor_interpolation", false)
+	_walk_wp_idx = 0
+	_walk_ticks = 0
+	_walk_stall = 0
+	_walk_prev_pos = start_p
+	_walk_peak_y = start_p.y
+'''
+
+
+TOUCH_SLIDER_GD = r'''extends SceneTree
+
+var _frames := 0
+var _main: Node = null
+var _slider: Control = null
+var _profile := ""
+var _slider_field := ""
+var _stage := 0
+var _vc_count := 0
+var _de_count := 0
+var _failures: Array[String] = []
+
+func _check(cond: bool, msg: String) -> void:
+	if not cond:
+		_failures.append(msg)
+		push_error("SLIDER_FAIL: " + msg)
+
+func _initialize() -> void:
+	for arg in OS.get_cmdline_user_args():
+		if arg.begins_with("--probe-profile="):
+			_profile = arg.trim_prefix("--probe-profile=")
+		elif arg.begins_with("--probe-field="):
+			_slider_field = arg.trim_prefix("--probe-field=")
+	var packed: PackedScene = load("res://scenes/main.tscn")
+	if packed == null:
+		push_error("SLIDER_FAIL: cannot load res://scenes/main.tscn")
+		quit(2)
+		return
+	_main = packed.instantiate()
+	root.add_child(_main)
+
+func _process(_delta: float) -> bool:
+	_frames += 1
+	if _stage == 0:
+		if _frames < 4:
+			return false
+		_check(bool(ProjectSettings.get_setting("input_devices/pointing/emulate_mouse_from_touch", true)) == false, "emulate_mouse_from_touch must be false")
+		var hud: Variant = _main.get("active_hud")
+		_check(hud != null, "[%s] active_hud is null" % _profile)
+		if hud == null:
+			_stage = 2
+			return false
+		_slider = hud.get(_slider_field) as Control
+		_check(_slider != null, "[%s] missing TouchSlider field '%s'" % [_profile, _slider_field])
+		if _slider == null:
+			_stage = 2
+			return false
+		_check(_slider.has_method("is_dragging") and _slider.has_method("set_value_no_signal"), "[%s] '%s' is not a TouchSlider" % [_profile, _slider_field])
+		_main.call("hud_set_night", 0.08)
+		hud.call("set_panel_open", true)
+		_frames = 0
+		_stage = 1
+		return false
+
+	if _stage == 1:
+		# Wait for HUD container layout to assign non-zero TouchSlider size
+		if _slider.size.x < 40.0 and _frames < 20:
+			return false
+		_check(_slider.size.x >= 40.0 and _slider.size.y >= 24.0, "[%s] TouchSlider collapsed size=%s" % [_profile, str(_slider.size)])
+		_check(_slider.is_visible_in_tree(), "[%s] TouchSlider not visible after set_panel_open(true)" % _profile)
+		_check(absf(float(_slider.get("value")) - 0.08) < 0.02, "[%s] initial slider value != 0.08: %.3f" % [_profile, float(_slider.get("value"))])
+		_check(absf(float(_main.get("night_factor")) - 0.08) < 0.02, "[%s] initial night_factor != 0.08: %.3f" % [_profile, float(_main.get("night_factor"))])
+
+		_vc_count = 0
+		_de_count = 0
+		_slider.connect("value_changed", func(_v: float): _vc_count += 1)
+		_slider.connect("drag_ended", func(_v: float): _de_count += 1)
+
+		var pad := float(_slider.call("_track_pad"))
+		var track_w := _slider.size.x - pad * 2.0
+		var cy := _slider.size.y * 0.5
+		var xform := _slider.get_global_transform_with_canvas()
+
+		var t_down := InputEventScreenTouch.new()
+		t_down.index = 0
+		t_down.pressed = true
+		t_down.position = Vector2(pad + track_w * 0.08, cy)
+		_slider.call("_gui_input", t_down)
+		_check(bool(_slider.call("is_dragging")) == true, "[%s] TouchSlider failed to enter dragging on raw InputEventScreenTouch" % _profile)
+
+		var prev_v := float(_slider.get("value"))
+		var prev_n := float(_main.get("night_factor"))
+		var hud: Variant = _main.get("active_hud")
+		for frac in [0.20, 0.35, 0.50, 0.65, 0.80, 0.88]:
+			var t_drag := InputEventScreenDrag.new()
+			t_drag.index = 0
+			t_drag.position = xform * Vector2(pad + track_w * frac, cy)
+			_slider.call("_input", t_drag)
+			var cur_v := float(_slider.get("value"))
+			var cur_n := float(_main.get("night_factor"))
+			_check(cur_v >= prev_v - 1e-4 and cur_v > prev_v + 0.04, "[%s] frac=%.2f slider did not advance: %.3f -> %.3f" % [_profile, frac, prev_v, cur_v])
+			_check(cur_n >= prev_n - 1e-4 and absf(cur_n - cur_v) < 0.025, "[%s] frac=%.2f night_factor out of sync: val=%.3f night=%.3f" % [_profile, frac, cur_v, cur_n])
+			if absf(frac - 0.50) < 0.01:
+				# Ensure stale sync_state() does NOT clobber slider while dragging
+				hud.call("sync_state", {
+					"view_mode": 2, "collapsed": false, "show_touch": false, "touch_sprint": false,
+					"preset_idx": 0, "preset_name": "test", "caption": "test", "night": 0.08,
+					"auto_tour": false, "high_quality": true, "vsync": true, "audio_muted": false,
+					"volume": 0.6, "mouse_sens": 0.0025, "render_scale": 1.0, "fps_cap": 60,
+					"haptics": true, "stats_visible": false, "mouse_captured": false,
+					"is_landscape": true, "interact_prompt": "", "interact_kind": "",
+					"is_crouching": false, "is_seated": false, "in_boat": false,
+					"world_map_open": false, "active_zone_idx": 0,
+				})
+				_check(bool(_slider.call("is_dragging")) == true, "[%s] sync_state cleared is_dragging" % _profile)
+				_check(absf(float(_slider.get("value")) - cur_v) < 0.02, "[%s] sync_state clobbered slider during drag: %.3f -> %.3f" % [_profile, cur_v, float(_slider.get("value"))])
+			prev_v = cur_v
+			prev_n = cur_n
+
+		_check(_de_count == 0, "[%s] drag_ended fired before touch release: %d" % [_profile, _de_count])
+
+		# Release outside slider bounds to verify _input() cleanup
+		var t_up := InputEventScreenTouch.new()
+		t_up.index = 0
+		t_up.pressed = false
+		t_up.position = Vector2(920.0, -160.0)
+		_slider.call("_input", t_up)
+		_check(bool(_slider.call("is_dragging")) == false, "[%s] outside touch release left TouchSlider dragging" % _profile)
+		var final_v := float(_slider.get("value"))
+		var final_n := float(_main.get("night_factor"))
+		var final_t := float(_main.get("target_night"))
+		_check(final_v > 0.75, "[%s] final slider value=%.3f expected >0.75" % [_profile, final_v])
+		_check(final_n > 0.75 and absf(final_n - final_v) < 0.02, "[%s] final night_factor=%.3f mismatch vs slider %.3f" % [_profile, final_n, final_v])
+		_check(absf(final_t - final_v) < 0.02, "[%s] final target_night=%.3f mismatch vs slider %.3f" % [_profile, final_t, final_v])
+		_check(_vc_count >= 5, "[%s] expected >=5 value_changed signals, got %d" % [_profile, _vc_count])
+		_check(_de_count == 1, "[%s] expected exactly 1 drag_ended signal, got %d" % [_profile, _de_count])
+
+		if _failures.is_empty():
+			print("TOUCH_SLIDER_PROBE_OK profile=%s field=%s size=%s val=%.2f night=%.2f vc=%d de=%d" % [_profile, _slider_field, str(_slider.size), final_v, final_n, _vc_count, _de_count])
+		_main.queue_free()
+		_main = null
+		_stage = 2
+		return false
+
+	if _stage == 2:
+		_stage = 3
+		return false
+	if _stage >= 3:
+		quit(0 if _failures.is_empty() else 11)
 		return true
 	return false
 '''
@@ -823,7 +1136,33 @@ def main() -> int:
             print(f"FAIL: regression probe rc={proc.returncode}\n{proc.stdout}")
             return 1
 
-        print("PASS: All PCTG v4.0 boundary, security, quality-tier, swept-sphere 3P/1P, multi-touch, crouch, fast-travel (7 zones), sprint anti-tunneling (delta=0.05s), AnimatableBody3D door swing safety, SweetShop, 2F balcony, solid-props, canal-steps, perimeter, and pier-stay regressions passed.")
+        # 3. v4.1 TouchSlider raw touch drag probe across all 3 OS HUDs (emulate_mouse_from_touch=false)
+        slider_script = base / "touch_slider_probe.gd"
+        slider_script.write_text(TOUCH_SLIDER_GD, encoding="utf-8")
+        for ui_profile, field_name in (
+            ("android", "sheet_time_sl"),
+            ("windows", "insp_time_sl"),
+            ("linux", "pop_time_sl"),
+        ):
+            sproc = subprocess.run(
+                [
+                    godot_bin, "--headless", "--path", str(GODOT_DIR),
+                    "--script", str(slider_script),
+                    "--", f"--ui-profile={ui_profile}",
+                    f"--probe-profile={ui_profile}",
+                    f"--probe-field={field_name}",
+                ],
+                cwd=str(REPO_ROOT),
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+                timeout=90,
+            )
+            if sproc.returncode != 0 or "TOUCH_SLIDER_PROBE_OK" not in sproc.stdout:
+                print(f"FAIL: TouchSlider probe failed for {ui_profile}.{field_name} rc={sproc.returncode}\n{sproc.stdout}")
+                return 1
+
+        print("PASS: All PCTG v4.1 boundary, security, quality-tier, swept-sphere 3P/1P, multi-touch, crouch, fast-travel (7 zones), sprint anti-tunneling (delta=0.05s), AnimatableBody3D door swing safety, SweetShop, 2F balcony, solid-props, canal-steps, perimeter, pier-stay, continuous walk-loop (6 routes incl. 2F stairs sprint & Teahouse->boardwalk->boat_pier), and TouchSlider raw-touch drag (android/windows/linux, emulate_mouse_from_touch=false) regressions passed.")
         return 0
     finally:
         shutil.rmtree(base, ignore_errors=True)

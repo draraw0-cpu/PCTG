@@ -1,6 +1,6 @@
 extends Node3D
 
-## Huizhou Ancient Water Town (Wunvzhou-inspired) Multi-Platform 3D Map — v4.0
+## Huizhou Ancient Water Town (Wunvzhou-inspired) Multi-Platform 3D Map — v4.1
 ## Godot 4.8 GL Compatibility (GLES3)
 ## Features: Baked Vertex AO + Eave Glow Wall-Wash, Layer-Culled Planar Water Reflection
 ##           (water tiers 0/1/2 + live boat wake), True Sloped Walk Decks, Bridges & 2F Balcony,
@@ -25,7 +25,7 @@ const CROUCH_EYE_Y := 1.02
 const WALK_SPEED := 4.2
 const SPRINT_SPEED := 6.8
 const CROUCH_SPEED := 2.4
-const MAX_STEP_DISP := 0.14
+const MAX_STEP_DISP := 0.10
 const DOOR_COL_MIN_THICK := 0.22
 const CAM_SPHERE_RADIUS := 0.24
 const CAM_SPHERE_MARGIN := 0.06
@@ -72,6 +72,8 @@ var refl_vp: SubViewport
 var refl_cam: Camera3D
 var refl_frame_counter: int = 0
 var last_refl_xf: Transform3D = Transform3D.IDENTITY
+var _refl_dirty: bool = false
+var _last_night_drag_refl_ms: int = 0
 
 # Player / Avatar / Camera
 var player: CharacterBody3D
@@ -250,10 +252,11 @@ func _prepare_shot_player_pose() -> void:
 	cam_pitch = -0.04
 	night_factor = 0.16
 	target_night = 0.16
-	_apply_lighting_state()
+	_apply_lighting_state(true)
 	_update_active_zone()
 	_sync_zone_caption()
 	_update_player_camera(0.0, 0.0)
+	_reset_actor_interpolation(false)
 	_sync_reflection_camera(true)
 
 
@@ -272,7 +275,7 @@ func _detect_platform() -> void:
 	if OS.has_feature("android"):
 		DisplayServer.screen_set_orientation(DisplayServer.SCREEN_SENSOR_LANDSCAPE)
 	if not is_mobile_os:
-		DisplayServer.window_set_title("Cổ trấn Huy Châu v4.0 — %s" % platform_label)
+		DisplayServer.window_set_title("Cổ trấn Huy Châu v4.1 — %s" % platform_label)
 		DisplayServer.window_set_min_size(Vector2i(640, 360))
 
 
@@ -392,7 +395,10 @@ func _setup_environment() -> void:
 	env.glow_intensity = 0.36
 	env.glow_strength = 0.85
 	env.glow_bloom = 0.10
-	env.glow_hdr_threshold = 1.25
+	env.glow_hdr_threshold = 1.32
+	env.adjustment_enabled = true
+	env.adjustment_contrast = 1.06
+	env.adjustment_saturation = 1.08
 	env.fog_enabled = true
 	env.fog_light_color = Color(0.92, 0.56, 0.26)
 	env.fog_density = 0.0068
@@ -406,9 +412,10 @@ func _setup_environment() -> void:
 	sun_light.name = "SunMoonLight"
 	sun_light.shadow_enabled = true
 	sun_light.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
-	sun_light.directional_shadow_max_distance = 52.0
-	sun_light.shadow_bias = 0.04
-	sun_light.shadow_normal_bias = 1.2
+	sun_light.directional_shadow_max_distance = 40.0
+	sun_light.shadow_bias = 0.025
+	sun_light.shadow_normal_bias = 2.0
+	sun_light.shadow_blur = 1.4
 	add_child(sun_light)
 
 
@@ -428,6 +435,7 @@ func _setup_reflection_viewport() -> void:
 	refl_cam.cull_mask = 1  # excludes water/soil (layer 2) and small detail props (layer 4)
 	refl_cam.near = 0.15
 	refl_cam.far = 140.0
+	refl_cam.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
 	refl_vp.add_child(refl_cam)
 
 
@@ -540,6 +548,14 @@ func _make_pbr_ao_mat(pbr_ao_sh: Shader, kind: String) -> ShaderMaterial:
 		pm.set_shader_parameter("arm_tex", _load_tex("stone_moss_arm.jpg"))
 		pm.set_shader_parameter("has_normal", 1.0)
 		pm.set_shader_parameter("has_arm", 1.0)
+	elif kind == "stone_carved":
+		pm.set_shader_parameter("albedo_tex", _load_tex("stone_moss_albedo.jpg"))
+		pm.set_shader_parameter("normal_tex", _load_tex("stone_moss_nor.jpg"))
+		pm.set_shader_parameter("arm_tex", _load_tex("stone_moss_arm.jpg"))
+		pm.set_shader_parameter("has_normal", 1.0)
+		pm.set_shader_parameter("has_arm", 1.0)
+		pm.set_shader_parameter("normal_scale", 0.68)
+		pm.set_shader_parameter("albedo_tint", Color(1.42, 1.38, 1.32))
 	elif kind == "wood_dark":
 		pm.set_shader_parameter("albedo_tex", _load_tex("wood_dark_albedo.jpg"))
 		pm.set_shader_parameter("normal_tex", _load_tex("wood_dark_nor.jpg"))
@@ -626,6 +642,16 @@ func _traverse_patch(node: Node, water_sh: Shader, wall_sh: Shader, pbr_ao_sh: S
 				mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			wall_mats.append(pm)
 
+		elif nm == "Town_StoneCarved" or nm == "Props_DetailStone":
+			var sc_mat := _make_pbr_ao_mat(pbr_ao_sh, "stone_carved")
+			mi.material_override = sc_mat
+			if nm == "Props_DetailStone":
+				mi.layers = 4  # skipped by planar reflection pass
+				mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			else:
+				mi.layers = 1
+			wall_mats.append(sc_mat)
+
 		elif nm in ["Foliage_Willow", "Foliage_Leaves", "Foliage_FlowersRed", "Foliage_LotusLeaves", "Foliage_Ivy"]:
 			var tex_file := "leaf_cluster.png"
 			var sway_amp := 0.045
@@ -636,13 +662,18 @@ func _traverse_patch(node: Node, water_sh: Shader, wall_sh: Shader, pbr_ao_sh: S
 			elif nm == "Foliage_FlowersRed":
 				tex_file = "flower_cluster_red.png"
 				sway_amp = 0.038
+				mi.layers = 4  # skipped by planar reflection pass
+				mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			elif nm == "Foliage_LotusLeaves":
 				tex_file = "lotus_leaf.png"
 				sway_amp = 0.025
+				mi.layers = 4  # skipped by planar reflection pass
+				mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			elif nm == "Foliage_Ivy":
 				tex_file = "ivy_vine.png"
 				sway_amp = 0.0
 				has_sway = 0.0
+				mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			var sm := ShaderMaterial.new()
 			sm.shader = sway_sh
 			sm.set_shader_parameter("albedo_tex", _load_tex(tex_file))
@@ -661,6 +692,8 @@ func _traverse_patch(node: Node, water_sh: Shader, wall_sh: Shader, pbr_ao_sh: S
 			lbm.roughness = 0.58
 			lbm.vertex_color_use_as_albedo = false
 			mi.material_override = lbm
+			mi.layers = 4  # skipped by planar reflection pass
+			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
 		else:
 			var mat := mi.get_active_material(0)
@@ -671,8 +704,9 @@ func _traverse_patch(node: Node, water_sh: Shader, wall_sh: Shader, pbr_ao_sh: S
 				if nm == "Town_Soil":
 					mi.layers = 2
 					mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-				elif nm == "Props_DetailStone":
-					mi.layers = 4  # hidden from planar reflection pass
+				elif nm == "Props_Interior":
+					mi.layers = 4  # skipped by planar reflection pass
+					mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 				elif nm == "Env_DistantTown" or nm.begins_with("Env_Sky_"):
 					mi.layers = 1
 					mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -684,10 +718,15 @@ func _traverse_patch(node: Node, water_sh: Shader, wall_sh: Shader, pbr_ao_sh: S
 					bm.albedo_texture = _load_tex("huizhou_frieze.png")
 					bm.albedo_color = Color.WHITE
 					bm.roughness = 0.88
+					mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+				elif nm == "Town_Medallions":
+					mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 				elif nm == "Town_Chalkboard":
 					bm.albedo_texture = _load_tex("chalkboard_menu.png")
 					bm.albedo_color = Color.WHITE
 					bm.roughness = 0.85
+					mi.layers = 4  # skipped by planar reflection pass
+					mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 				elif nm == "Town_BrickLattice":
 					bm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR
 					bm.alpha_scissor_threshold = 0.45
@@ -697,8 +736,12 @@ func _traverse_patch(node: Node, water_sh: Shader, wall_sh: Shader, pbr_ao_sh: S
 					bm.alpha_scissor_threshold = 0.45
 					bm.cull_mode = BaseMaterial3D.CULL_DISABLED
 					bm.emission_enabled = true
+					mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 					emissive_mats.append({"mat": bm, "base": 0.65, "name": nm})
-				elif nm == "Town_Umbrella" or nm == "Banner_RuYi":
+				elif nm == "Town_Umbrella":
+					bm.cull_mode = BaseMaterial3D.CULL_DISABLED
+					mi.layers = 4  # skipped by planar reflection pass
+				elif nm == "Banner_RuYi":
 					bm.cull_mode = BaseMaterial3D.CULL_DISABLED
 				elif nm == "Town_Ceramic":
 					bm.roughness = 0.12
@@ -707,6 +750,7 @@ func _traverse_patch(node: Node, water_sh: Shader, wall_sh: Shader, pbr_ao_sh: S
 						or nm == "Town_LanternRed" or nm == "Town_LanternAmber" or nm == "Town_CarpLantern" \
 						or nm == "Town_PondUplight" or nm.begins_with("Sign_") or nm == "Town_Persimmons" \
 						or nm == "Boat_Lantern":
+					mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 					if nm == "Town_Persimmons":
 						mi.layers = 4  # hidden from planar reflection pass
 					bm.emission_enabled = true
@@ -1098,9 +1142,9 @@ func _build_player_and_camera() -> void:
 	player.collision_mask = 1
 	player.motion_mode = CharacterBody3D.MOTION_MODE_GROUNDED
 	player.floor_snap_length = 0.40
-	player.floor_max_angle = deg_to_rad(46.0)
+	player.floor_max_angle = deg_to_rad(52.0)
 	player.floor_stop_on_slope = true
-	player.wall_min_slide_angle = deg_to_rad(8.0)
+	player.wall_min_slide_angle = deg_to_rad(6.0)
 	player.max_slides = 6
 	player.safe_margin = 0.008
 
@@ -1137,6 +1181,18 @@ func _build_player_and_camera() -> void:
 	camera.far = 180.0
 	camera.cull_mask = 1 | 2 | 4
 	add_child(camera)
+	_reset_actor_interpolation(true)
+
+
+func _reset_actor_interpolation(include_boat: bool = false) -> void:
+	if player:
+		player.reset_physics_interpolation()
+	if camera:
+		camera.reset_physics_interpolation()
+	if include_boat and boat_root:
+		boat_root.reset_physics_interpolation()
+	if refl_cam:
+		refl_cam.reset_physics_interpolation()
 
 
 func _build_stylized_traveler() -> Node3D:
@@ -1496,7 +1552,37 @@ func hud_set_night(v: float) -> void:
 		return
 	target_night = clampf(v, 0.0, 1.0)
 	night_factor = target_night
-	_apply_lighting_state()
+	_last_night_drag_refl_ms = Time.get_ticks_msec()
+	_apply_lighting_state(true)
+	_sync_hud()
+
+
+func hud_set_night_drag(v: float) -> void:
+	if not is_finite(v):
+		return
+	var clamped := clampf(v, 0.0, 1.0)
+	target_night = clamped
+	night_factor = clamped
+	var now_ms := Time.get_ticks_msec()
+	var refresh_refl := (now_ms - _last_night_drag_refl_ms) >= 90
+	if refresh_refl:
+		_last_night_drag_refl_ms = now_ms
+	_apply_lighting_state(false)
+	if refresh_refl and high_quality and refl_vp:
+		if _should_skip_reflection():
+			_refl_dirty = true
+		else:
+			refl_vp.render_target_update_mode = SubViewport.UPDATE_ONCE
+
+
+func hud_set_night_commit(v: float) -> void:
+	if not is_finite(v):
+		return
+	var clamped := clampf(v, 0.0, 1.0)
+	target_night = clamped
+	night_factor = clamped
+	_last_night_drag_refl_ms = Time.get_ticks_msec()
+	_apply_lighting_state(true)
 	_sync_hud()
 
 
@@ -1727,6 +1813,7 @@ func hud_fast_travel(zone_idx: int) -> void:
 		_update_mode_ui()
 	_sync_zone_caption()
 	_update_player_camera(0.0, 0.0)
+	_reset_actor_interpolation(true)
 	_sync_reflection_camera(true)
 	_update_interact_focus()
 	_update_minimap_ui()
@@ -1864,6 +1951,7 @@ func _execute_interact(iidx: int) -> void:
 			if player_col:
 				player_col.disabled = true
 			is_seated = true
+			_reset_actor_interpolation(false)
 			_sync_zone_caption()
 			_play_sfx("sit", 0.72)
 			hud_haptic()
@@ -1909,6 +1997,7 @@ func _stand_up() -> void:
 	var sp_vec := Vector3(float(sp[0]), maxf(float(sp[1]), 0.05), float(sp[2]))
 	player.position = _resolve_safe_walk_pos(seat_pos_pre, sp_vec)
 	player.velocity = Vector3.ZERO
+	_reset_actor_interpolation(false)
 	_update_active_zone()
 	_sync_zone_caption()
 	_play_sfx("sit", 0.55, 1.15)
@@ -1936,6 +2025,7 @@ func _enter_boat() -> void:
 		player_visual.visible = false
 	if player_lantern_light:
 		player_lantern_light.visible = false
+	_reset_actor_interpolation(true)
 	_sync_zone_caption()
 	_play_sfx("oar", 0.78, 0.92)
 	hud_haptic()
@@ -1967,6 +2057,7 @@ func _exit_boat() -> void:
 		player_visual.visible = (view_mode == ViewMode.THIRD_PERSON)
 	if player_lantern_light:
 		player_lantern_light.visible = (view_mode == ViewMode.THIRD_PERSON)
+	_reset_actor_interpolation(true)
 	_update_active_zone()
 	_sync_zone_caption()
 	_play_sfx("step_wood", 0.85, 0.95)
@@ -2205,6 +2296,9 @@ func _rescue_from_water() -> void:
 	player.position = target_pos
 	player.velocity = Vector3.ZERO
 	fade_alpha = 0.85
+	if view_mode != ViewMode.TOUR:
+		_update_player_camera(0.0, 0.0)
+	_reset_actor_interpolation(false)
 	_update_active_zone()
 	_sync_zone_caption()
 	_play_sfx("splash", 0.92)
@@ -2373,6 +2467,9 @@ func _set_view_mode(m: int) -> void:
 							target_pos = Vector3(cur.x, floor_y + 0.05, cur.z)
 			player.position = target_pos
 			player.velocity = Vector3.ZERO
+			_update_player_camera(0.0, 0.0)
+			_reset_actor_interpolation(false)
+			_sync_reflection_camera(true)
 		_update_active_zone()
 		_sync_zone_caption()
 	_update_mode_ui()
@@ -2505,8 +2602,9 @@ func apply_preset(idx: int, instant: bool = false) -> void:
 		camera.global_position = tour_pos
 		camera.fov = tour_fov
 		camera.look_at(tour_target, Vector3.UP)
+		camera.reset_physics_interpolation()
 		_sync_reflection_camera(true)
-		_apply_lighting_state()
+		_apply_lighting_state(true)
 	else:
 		tour_from_pos = camera.global_position
 		tour_from_target = tour_target
@@ -2518,8 +2616,23 @@ func apply_preset(idx: int, instant: bool = false) -> void:
 	_sync_hud()
 
 
+func _should_skip_reflection() -> bool:
+	if view_mode != ViewMode.TOUR and player != null:
+		# Skip planar reflection pass when player is inside Persimmon Courtyard or on 2F Balcony
+		if (player.position.x < -5.0 and player.position.z > 3.5) or player.position.y > 2.2:
+			return true
+	if camera != null:
+		var cp := camera.global_position
+		if cp.x < -5.0 and cp.z > 3.5:
+			return true
+	return false
+
+
 func _sync_reflection_camera(force_update: bool = false) -> void:
 	if not high_quality or not refl_cam or not camera or not refl_vp:
+		return
+	if _should_skip_reflection():
+		_refl_dirty = true
 		return
 	_update_reflection_vp_size()
 	refl_frame_counter += 1
@@ -2530,15 +2643,16 @@ func _sync_reflection_camera(force_update: bool = false) -> void:
 	refl_cam.fov = camera.fov
 	refl_cam.global_position = r_pos
 	refl_cam.look_at(r_pos + r_fwd * 10.0, Vector3.UP)
-	var moved := refl_cam.global_transform.origin.distance_squared_to(last_refl_xf.origin) > 0.002 \
-		or refl_cam.global_transform.basis.z.dot(last_refl_xf.basis.z) < 0.9995
-	var ri := profile.refl_interval if profile else 4
-	if force_update or moved or (refl_frame_counter % ri == 0):
+	refl_cam.reset_physics_interpolation()
+	var moved := refl_cam.global_transform.origin.distance_squared_to(last_refl_xf.origin) > 0.04 \
+		or refl_cam.global_transform.basis.z.dot(last_refl_xf.basis.z) < 0.996
+	if force_update or _refl_dirty or moved:
+		_refl_dirty = false
 		last_refl_xf = refl_cam.global_transform
 		refl_vp.render_target_update_mode = SubViewport.UPDATE_ONCE
 
 
-func _apply_lighting_state() -> void:
+func _apply_lighting_state(update_refl: bool = true) -> void:
 	var n := clampf(night_factor, 0.0, 1.0)
 	var sun_dir := Vector3(-0.22, lerpf(0.16, -0.18, n), -0.96).normalized()
 	if sky_mat:
@@ -2554,12 +2668,12 @@ func _apply_lighting_state() -> void:
 
 	if world_env and world_env.environment:
 		var env := world_env.environment
-		env.ambient_light_energy = lerpf(0.58, 0.48, n)
+		env.ambient_light_energy = lerpf(0.62, 0.50, n)
 		env.fog_light_color = Color(0.92, 0.56, 0.24).lerp(Color(0.12, 0.17, 0.28), n)
 		env.fog_density = lerpf(0.0062, 0.0080, n)
 		env.tonemap_exposure = lerpf(0.96, 1.14, n)
 		env.glow_intensity = lerpf(0.24, 0.42, n)
-		env.glow_hdr_threshold = 1.28
+		env.glow_hdr_threshold = 1.32
 
 	for wm in water_mats:
 		wm.set_shader_parameter("night_factor", n)
@@ -2588,8 +2702,11 @@ func _apply_lighting_state() -> void:
 
 	if player_lantern_light:
 		player_lantern_light.light_energy = lerpf(0.4, 1.4, n)
-	if high_quality and refl_vp:
-		refl_vp.render_target_update_mode = SubViewport.UPDATE_ONCE
+	if update_refl and high_quality and refl_vp:
+		if _should_skip_reflection():
+			_refl_dirty = true
+		else:
+			refl_vp.render_target_update_mode = SubViewport.UPDATE_ONCE
 
 
 func _input(event: InputEvent) -> void:
@@ -2740,7 +2857,12 @@ func _physics_process(delta: float) -> void:
 
 	if absf(night_factor - target_night) > 0.002:
 		night_factor = move_toward(night_factor, target_night, delta * 0.55)
-		_apply_lighting_state()
+		var now_ms := Time.get_ticks_msec()
+		var settled := absf(night_factor - target_night) <= 0.002
+		var refresh_refl := settled or (now_ms - _last_night_drag_refl_ms) >= 90
+		if refresh_refl:
+			_last_night_drag_refl_ms = now_ms
+		_apply_lighting_state(refresh_refl)
 
 	# Damped harmonic wind chime swing
 	if chime_node:
@@ -3008,54 +3130,79 @@ func _update_player_movement(delta: float) -> void:
 	var prev_h_spd := Vector2(player.velocity.x, player.velocity.z).length()
 	player.velocity.x = lerpf(player.velocity.x, wish.x, minf(1.0, dt * 12.0))
 	player.velocity.z = lerpf(player.velocity.z, wish.z, minf(1.0, dt * 12.0))
-	if player.is_on_floor() and not world_map_open and not reader_open and Input.is_action_just_pressed("jump"):
+	var was_on_floor := player.is_on_floor()
+	var just_jumped := false
+	if was_on_floor and not world_map_open and not reader_open and Input.is_action_just_pressed("jump"):
 		if is_crouching:
 			_try_set_crouch(false)
 		else:
 			player.velocity.y = 4.8
+			just_jumped = true
 
-	# Sub-step movement so max displacement per physics sweep stays <= 0.14m (physically prevents tunneling)
+	# Sub-step movement so max displacement per physics sweep stays <= 0.10m (physically prevents tunneling)
 	var true_vel := player.velocity
 	var max_h_disp := Vector2(true_vel.x, true_vel.z).length() * dt
 	var max_v_disp := absf(true_vel.y) * dt
-	var substeps := clampi(int(ceil(maxf(max_h_disp, max_v_disp) / MAX_STEP_DISP)), 1, 3)
+	var substeps := clampi(int(ceil(maxf(max_h_disp, max_v_disp) / MAX_STEP_DISP)), 1, 4)
 	var sub_dt := dt / float(substeps)
 	var phys_dt := maxf(get_physics_process_delta_time(), 0.001)
 	var v_scale := sub_dt / phys_dt
 	var hit_wall := false
+	var wish_h := Vector3(wish.x, 0.0, wish.z)
 	for _s in range(substeps):
-		if not player.is_on_floor():
+		var step_in_h := Vector3(true_vel.x, 0.0, true_vel.z)
+		var step_was_floor := player.is_on_floor()
+		if not step_was_floor:
 			true_vel.y -= 12.5 * sub_dt
 		player.velocity = true_vel * v_scale
 		player.move_and_slide()
-		true_vel = player.velocity / v_scale
-		if player.is_on_floor() and true_vel.y < 0.0:
-			true_vel.y = 0.0
-		# Kill wall kick-back & velocity buildup by sliding horizontal velocity cleanly along wall tangent
+		var out_vel := player.velocity / v_scale
+		# Collect genuine vertical/steep wall normals (ignore walkable slopes n.y > 0.62 and ceilings n.y < -0.5)
+		var wall_normals: Array[Vector3] = []
 		if player.is_on_wall():
-			hit_wall = true
 			var wn := player.get_wall_normal()
-			var wn_h := Vector3(wn.x, 0.0, wn.z)
-			if wn_h.length_squared() > 1e-6:
-				wn_h = wn_h.normalized()
-				var vh := Vector3(true_vel.x, 0.0, true_vel.z)
-				vh -= wn_h * minf(0.0, vh.dot(wn_h))
-				true_vel.x = vh.x
-				true_vel.z = vh.z
+			if wn.y >= -0.5 and wn.y <= 0.62:
+				var wn_h := Vector3(wn.x, 0.0, wn.z)
+				if wn_h.length_squared() > 1e-6:
+					wall_normals.append(wn_h.normalized())
 		for ci in range(player.get_slide_collision_count()):
 			var sc := player.get_slide_collision(ci)
 			if sc == null:
 				continue
 			var n := sc.get_normal()
-			if absf(n.y) < 0.5:
-				hit_wall = true
+			if n.y >= -0.5 and n.y <= 0.62:
 				var nh := Vector3(n.x, 0.0, n.z)
 				if nh.length_squared() > 1e-6:
-					nh = nh.normalized()
-					var vh2 := Vector3(true_vel.x, 0.0, true_vel.z)
-					vh2 -= nh * minf(0.0, vh2.dot(nh))
-					true_vel.x = vh2.x
-					true_vel.z = vh2.z
+					wall_normals.append(nh.normalized())
+		if not wall_normals.is_empty():
+			hit_wall = true
+			# Project pre-slide input velocity (NOT bounced depenetration output!) onto wall tangents
+			var proj_h := step_in_h
+			for _pass in range(2):
+				for nh in wall_normals:
+					var vn := proj_h.dot(nh)
+					if vn < 0.0:
+						proj_h -= nh * vn
+			# Kill corner reversals / kick-back opposite to player input or pre-slide motion
+			if wish_h.length_squared() > 1e-4 and proj_h.dot(wish_h) <= 0.0:
+				proj_h = Vector3.ZERO
+			elif step_in_h.length_squared() > 1e-4 and proj_h.dot(step_in_h) < 0.0:
+				proj_h = Vector3.ZERO
+			var max_proj := minf(step_in_h.length(), maxf(prev_h_spd, wish_h.length()) + 0.01)
+			if proj_h.length() > max_proj:
+				proj_h = proj_h.normalized() * max_proj
+			true_vel.x = proj_h.x
+			true_vel.z = proj_h.z
+			if player.is_on_floor() and out_vel.y < 0.0:
+				true_vel.y = 0.0
+			elif step_was_floor and not just_jumped and out_vel.y > 0.0 and not player.is_on_floor():
+				true_vel.y = 0.0
+			else:
+				true_vel.y = out_vel.y
+		else:
+			true_vel = out_vel
+			if player.is_on_floor() and true_vel.y < 0.0:
+				true_vel.y = 0.0
 	if hit_wall:
 		var post_h := Vector2(true_vel.x, true_vel.z)
 		var max_allowed_h := maxf(prev_h_spd, Vector2(wish.x, wish.z).length()) + 0.01
@@ -3235,9 +3382,10 @@ func _step_verify_shots(delta: float) -> void:
 			camera.global_position = Vector3(pa[0], pa[1], pa[2])
 			camera.fov = float(shot["fov"])
 			camera.look_at(Vector3(ta[0], ta[1], ta[2]), Vector3.UP)
+			camera.reset_physics_interpolation()
 			night_factor = float(shot["night"])
 			target_night = night_factor
-			_apply_lighting_state()
+			_apply_lighting_state(true)
 			_sync_reflection_camera(true)
 		verify_wait = 1
 		verify_elapsed = 0.0

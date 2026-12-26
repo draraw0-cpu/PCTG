@@ -1,7 +1,7 @@
 class_name HudLinux
 extends RefCounted
 
-## GNOME 46 / Libadwaita-inspired minimalist Linux Desktop HUD (v3.0):
+## GNOME 46 / Libadwaita-inspired minimalist Linux Desktop HUD (v4.1):
 ## - Floating top-center Pill HeaderBar (emblem, version, display-server chip, 1P|3P|Tour, popover trigger)
 ## - Slim left-side Vertical Scene Rail (01–06 numbered pill chips + Auto Tour toggle)
 ## - Top-right Adwaita Popover Menu (GPU/Wayland info, Quality, Render Scale, Lighting, Audio, FPS cap, Theme)
@@ -51,10 +51,10 @@ var pop_hw_lbl: Label
 var pop_ver_lbl: Label
 var pop_labels: Array[Label] = []
 var pop_divs: Array[ColorRect] = []
-var pop_time_sl: HSlider
+var pop_time_sl: TouchSlider
 var pop_time_val: Label
-var pop_vol_sl: HSlider
-var pop_sens_sl: HSlider
+var pop_vol_sl: TouchSlider
+var pop_sens_sl: TouchSlider
 
 var stats_pill: PanelContainer
 var stats_box: StyleBoxFlat
@@ -158,7 +158,7 @@ func build(p_host: Node, p_root: Control, p_profile: OsProfile, presets: Array) 
 	hh.add_child(header_title)
 
 	header_ver_lbl = Label.new()
-	header_ver_lbl.text = "v4.0"
+	header_ver_lbl.text = "v4.1"
 	header_ver_lbl.add_theme_font_size_override("font_size", 9)
 	header_ver_lbl.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	hh.add_child(header_ver_lbl)
@@ -263,7 +263,7 @@ func build(p_host: Node, p_root: Control, p_profile: OsProfile, presets: Array) 
 	phdr.add_child(pop_hw_lbl)
 
 	pop_ver_lbl = Label.new()
-	pop_ver_lbl.text = "v4.0 · Libadwaita Desktop"
+	pop_ver_lbl.text = "v4.1 · Libadwaita Desktop"
 	pop_ver_lbl.add_theme_font_size_override("font_size", 9)
 	phdr.add_child(pop_ver_lbl)
 
@@ -274,9 +274,27 @@ func build(p_host: Node, p_root: Control, p_profile: OsProfile, presets: Array) 
 	pop_time_val = Label.new(); pop_time_val.add_theme_font_size_override("font_size", 10); trow.add_child(pop_time_val)
 	pv.add_child(trow)
 
-	pop_time_sl = HSlider.new()
+	pop_time_sl = TouchSlider.new()
 	pop_time_sl.min_value = 0.0; pop_time_sl.max_value = 1.0; pop_time_sl.step = 0.01
-	pop_time_sl.value_changed.connect(func(v: float): host.hud_set_night(v))
+	pop_time_sl.track_height = 6.0; pop_time_sl.knob_radius = 8.5; pop_time_sl.knob_drag_bonus = 2.0
+	pop_time_sl.custom_minimum_size = Vector2(0, 28)
+	pop_time_sl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	pop_time_sl.value_changed.connect(func(v: float):
+		if pop_time_val:
+			pop_time_val.text = "%d%%" % int(round(v * 100.0))
+		if host.has_method("hud_set_night_drag"):
+			host.hud_set_night_drag(v)
+		else:
+			host.hud_set_night(v)
+	)
+	pop_time_sl.drag_ended.connect(func(v: float):
+		if pop_time_val:
+			pop_time_val.text = "%d%%" % int(round(v * 100.0))
+		if host.has_method("hud_set_night_commit"):
+			host.hud_set_night_commit(v)
+		else:
+			host.hud_set_night(v)
+	)
 	pv.add_child(pop_time_sl)
 
 	pv.add_child(_hdiv())
@@ -321,8 +339,10 @@ func build(p_host: Node, p_root: Control, p_profile: OsProfile, presets: Array) 
 	btn_audio = _reg(ThemeTokens.make_btn("Âm: Bật", 10, 8, 5, 12))
 	(btn_audio["btn"] as Button).pressed.connect(func(): host.hud_toggle_audio())
 	arow.add_child(btn_audio["btn"])
-	pop_vol_sl = HSlider.new()
+	pop_vol_sl = TouchSlider.new()
 	pop_vol_sl.min_value = 0.0; pop_vol_sl.max_value = 1.0; pop_vol_sl.step = 0.05
+	pop_vol_sl.track_height = 5.0; pop_vol_sl.knob_radius = 7.5; pop_vol_sl.knob_drag_bonus = 2.0
+	pop_vol_sl.custom_minimum_size = Vector2(0, 28)
 	pop_vol_sl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	pop_vol_sl.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	pop_vol_sl.value_changed.connect(func(v: float): host.hud_set_volume(v))
@@ -330,8 +350,11 @@ func build(p_host: Node, p_root: Control, p_profile: OsProfile, presets: Array) 
 	pv.add_child(arow)
 
 	pv.add_child(_lbl("Độ nhạy chuột"))
-	pop_sens_sl = HSlider.new()
+	pop_sens_sl = TouchSlider.new()
 	pop_sens_sl.min_value = 0.002; pop_sens_sl.max_value = 0.010; pop_sens_sl.step = 0.0004
+	pop_sens_sl.track_height = 5.0; pop_sens_sl.knob_radius = 7.5; pop_sens_sl.knob_drag_bonus = 2.0
+	pop_sens_sl.custom_minimum_size = Vector2(0, 28)
+	pop_sens_sl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	pop_sens_sl.value_changed.connect(func(v: float): host.hud_set_mouse_sens(v))
 	pv.add_child(pop_sens_sl)
 
@@ -1065,7 +1088,7 @@ func apply_theme(theme_id: int) -> void:
 	for d in pop_divs:
 		d.color = p["hairline"]
 	for sl in [pop_time_sl, pop_vol_sl, pop_sens_sl]:
-		ThemeTokens.style_slider(sl, p)
+		ThemeTokens.style_touch_slider(sl, p)
 	for sc in [pop_scroll, map_zones_scroll, reader_scroll]:
 		ThemeTokens.style_vscrollbar(sc, p)
 	_update_crosshair_style(p)
@@ -1160,8 +1183,9 @@ func sync_state(st: Dictionary) -> void:
 		ThemeTokens.style_btn(preset_btns[i], p, i == int(st.get("preset_idx", -1)))
 
 	var n: float = float(st.get("night", 0.08))
-	pop_time_sl.set_value_no_signal(n)
-	pop_time_val.text = "%d%%" % int(round(n * 100.0))
+	if not pop_time_sl.is_dragging():
+		pop_time_sl.set_value_no_signal(n)
+		pop_time_val.text = "%d%%" % int(round(n * 100.0))
 	(btn_sun["btn"] as Button).text = "Đêm" if n > 0.5 else "Sáng"
 	ThemeTokens.style_btn(btn_auto, p, bool(st.get("auto_tour", false)))
 	(btn_auto["btn"] as Button).text = "‖" if bool(st.get("auto_tour", false)) else "▶"
@@ -1170,8 +1194,10 @@ func sync_state(st: Dictionary) -> void:
 	ThemeTokens.style_btn(btn_gfx, p, bool(st.get("high_quality", true)))
 	(btn_gfx["btn"] as Button).text = "Đồ họa: Cao" if bool(st.get("high_quality", true)) else "Đồ họa: Nhẹ"
 	(btn_audio["btn"] as Button).text = "Âm: Tắt" if bool(st.get("audio_muted", false)) else "Âm: Bật"
-	pop_vol_sl.set_value_no_signal(float(st.get("volume", 0.75)))
-	pop_sens_sl.set_value_no_signal(float(st.get("mouse_sens", 0.0044)))
+	if not pop_vol_sl.is_dragging():
+		pop_vol_sl.set_value_no_signal(float(st.get("volume", 0.75)))
+	if not pop_sens_sl.is_dragging():
+		pop_sens_sl.set_value_no_signal(float(st.get("mouse_sens", 0.0044)))
 	ThemeTokens.style_btn(btn_touch, p, show_touch)
 	ThemeTokens.style_btn(btn_fps_tog, p, bool(st.get("stats_visible", false)))
 	stats_pill.visible = bool(st.get("stats_visible", false)) and not collapsed
